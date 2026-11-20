@@ -132,6 +132,9 @@
   const requestJSON = async (path, options = {}) => {
     const headers = new Headers(options.headers || {});
     headers.set("Accept", "application/json");
+    if (options.body !== undefined) {
+      headers.set("Content-Type", "application/json");
+    }
     if (options.method && !["GET", "HEAD", "OPTIONS"].includes(options.method.toUpperCase())) {
       const csrf = document.cookie
         .split(";")
@@ -1420,7 +1423,7 @@
       if (needsVerification) {
         const refreshed = await requestJSON(
           `/api/v1/accounts/${encodeURIComponent(accountID)}/refresh`,
-          {method: "POST", body: "{}"},
+          {method: "POST", body: JSON.stringify({})},
         );
         account = refreshed?.item || refreshed || account;
         const outcome = Array.isArray(refreshed?.outcomes) ? refreshed.outcomes[0] : null;
@@ -1490,14 +1493,34 @@
       return online;
     } catch (error) {
       if (elements.accountName) {
-        elements.accountName.textContent = "账号读取失败";
+        elements.accountName.textContent = isUnavailableAccountError(error)
+          ? "账号当前不可用"
+          : "账号读取失败";
       }
       if (elements.accountMeta) {
-        elements.accountMeta.textContent = error.message;
+        elements.accountMeta.textContent = isUnavailableAccountError(error)
+          ? "请回到账号列表重新校验或重新登录"
+          : error.message;
       }
       elements.accountStatusDot?.classList.add("is-offline");
       elements.chatsLoading?.setAttribute("hidden", "");
-      showNotice(elements.chatsError, error.message);
+      elements.chatsEmpty?.removeAttribute("hidden");
+      if (elements.chatsEmptyTitle) {
+        elements.chatsEmptyTitle.textContent = isUnavailableAccountError(error)
+          ? "账号当前不可用"
+          : "账号读取失败";
+      }
+      if (elements.chatsEmptyCopy) {
+        elements.chatsEmptyCopy.textContent = isUnavailableAccountError(error)
+          ? error.message
+          : "请检查服务状态后刷新页面。";
+      }
+      showNotice(
+        elements.chatsError,
+        isUnavailableAccountError(error)
+          ? "该账号当前不可用，未发送任何聊天或头像请求。"
+          : error.message,
+      );
       return false;
     }
   };

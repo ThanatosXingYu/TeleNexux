@@ -34,12 +34,13 @@ type breadcrumb struct {
 }
 
 type navGroup struct {
-	ID     string
-	Label  string
-	Icon   string
-	Path   string
-	Active bool
-	Items  []navItem
+	ID      string
+	Label   string
+	Icon    string
+	Path    string
+	Open    bool
+	Current bool
+	Items   []navItem
 }
 
 type navItem struct {
@@ -285,28 +286,25 @@ func navigation(activePath string) []navGroup {
 		},
 	}
 
+	normalizedPath := "/" + strings.Trim(strings.TrimSpace(activePath), "/")
+	if normalizedPath == "/" && strings.TrimSpace(activePath) != "/" {
+		normalizedPath = activePath
+	}
 	for i := range groups {
-		if menuPathMatches(activePath, groups[i].Path) {
-			groups[i].Active = true
+		if groups[i].Path != "" {
+			groups[i].Current = groups[i].Path == normalizedPath
+			continue
 		}
 		for _, item := range groups[i].Items {
-			if menuPathMatches(activePath, item.Path) {
-				groups[i].Active = true
-				break
+			if item.Path != normalizedPath {
+				continue
 			}
+			groups[i].Open = true
+			groups[i].Current = true
+			break
 		}
 	}
 	return groups
-}
-
-func menuPathMatches(activePath, menuPath string) bool {
-	if activePath == menuPath {
-		return true
-	}
-	if menuPath == "/" || menuPath == "/accounts" || menuPath == "/system" {
-		return false
-	}
-	return strings.HasPrefix(activePath, menuPath+"/")
 }
 
 func groupLabelForPath(path string) string {

@@ -3262,6 +3262,11 @@ func prepareJSONMutation(w http.ResponseWriter, r *http.Request) bool {
 	if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
 		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || !strings.EqualFold(mediaType, "application/json") {
+			if strings.EqualFold(r.Method, http.MethodPost) &&
+				r.ContentLength == 0 &&
+				r.Header.Get(auth.CSRFHeader) != "" {
+				return true
+			}
 			writeError(w, http.StatusUnsupportedMediaType, "invalid_content_type",
 				"Content-Type must be application/json")
 			return false

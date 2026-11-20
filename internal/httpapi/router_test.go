@@ -1810,6 +1810,48 @@ func TestRefreshAccountUsesTelegramInspection(t *testing.T) {
 	}
 }
 
+func TestRefreshAccountAcceptsBodylessSameOriginJSONCompatibilityRequest(t *testing.T) {
+	accounts := &fakeAccountService{
+		created: account.Account{ID: 42, Status: account.StatusPaused},
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/accounts/42/refresh", nil)
+	request.Header.Set("Origin", "http://example.com")
+	request.Header.Set(auth.CSRFHeader, "csrf")
+	recorder := httptest.NewRecorder()
+
+	newTestHandlerWithDependencies(
+		accounts,
+		&fakeTelegramAuthService{},
+		&fakeTelegramChatService{},
+		nil,
+	).ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), `"skipped":true`) {
+		t.Fatalf("response = %s, want bodyless refresh to reach account handling", recorder.Body.String())
+	}
+}
+
+func TestRefreshAccountRejectsBodylessCrossOriginRequest(t *testing.T) {
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/accounts/42/refresh", nil)
+	request.Header.Set("Origin", "http://other.example")
+	request.Header.Set(auth.CSRFHeader, "csrf")
+	recorder := httptest.NewRecorder()
+
+	newTestHandlerWithDependencies(
+		&fakeAccountService{},
+		&fakeTelegramAuthService{},
+		&fakeTelegramChatService{},
+		nil,
+	).ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403; body: %s", recorder.Code, recorder.Body.String())
+	}
+}
+
 func TestRefreshAccountRejectsMismatchedTelegramIdentity(t *testing.T) {
 	accounts := &fakeAccountService{
 		created: account.Account{ID: 42, Status: account.StatusOnline},

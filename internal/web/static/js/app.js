@@ -886,6 +886,7 @@
     if (state.reason) {
       const reason = document.createElement("small");
       reason.textContent = state.reason;
+      reason.title = state.reason;
       wrapper.append(reason);
     }
     return wrapper;
@@ -1045,15 +1046,14 @@
       }
       return actionGroup;
     }
-    if (status.key === "online") {
-      const webAction = document.createElement("a");
-      webAction.className = "button button-primary button-compact";
-      webAction.href = `/accounts/${encodeURIComponent(account.id)}/web`;
-      webAction.target = "_blank";
-      webAction.rel = "noopener";
-      webAction.textContent = "打开 Web";
-      actionGroup.append(webAction);
-    }
+    const webAction = document.createElement("a");
+    webAction.className = status.key === "online"
+      ? "button button-primary button-compact"
+      : "button button-secondary button-compact";
+    webAction.href = `/accounts/${encodeURIComponent(account.id)}/web`;
+    webAction.target = "_blank";
+    webAction.rel = "noopener";
+    webAction.textContent = status.key === "online" ? "打开 Web" : "查看 Web";
     const refreshAction = document.createElement("button");
     refreshAction.className = "button button-secondary button-compact";
     refreshAction.type = "button";
@@ -1089,11 +1089,21 @@
     proxyAction.textContent = account.proxy?.enabled ? "代理设置" : "配置代理";
     proxyAction.addEventListener("click", () => openProxyDialog(account));
     if (["error", "stale"].includes(status.key)) {
-      actionGroup.append(relogin, refreshAction, profileAction, proxyAction, deleteAction);
+      actionGroup.append(webAction, relogin, refreshAction, profileAction, proxyAction, deleteAction);
     } else {
-      actionGroup.append(refreshAction, relogin, profileAction, proxyAction, deleteAction);
+      actionGroup.append(webAction, refreshAction, relogin, profileAction, proxyAction, deleteAction);
     }
     return actionGroup;
+  };
+
+  const createAccountRowActions = (account) => {
+    const wrapper = document.createElement("div");
+    wrapper.className = "account-row-actions";
+    const updated = document.createElement("span");
+    updated.className = "account-row-updated";
+    updated.textContent = `最近校验 ${formatAccountDate(account.last_verified_at || account.updated_at)}`;
+    wrapper.append(updated, createAccountActions(account));
+    return wrapper;
   };
 
   const createAccountMobileCard = (account) => {
@@ -1301,8 +1311,7 @@
         tableCell(username),
         tableCell(proxy),
         tableCell(status),
-        tableCell(formatAccountDate(account.last_verified_at || account.updated_at)),
-        tableCell(createAccountActions(account)),
+        tableCell(createAccountRowActions(account)),
       );
       accountBody.append(row);
       accountsMobile.append(createAccountMobileCard(account));
@@ -2673,7 +2682,9 @@
         showNotice(chatsError, error.message, true);
       } finally {
         chatsLoading?.setAttribute("hidden", "");
-        chatsRefresh?.removeAttribute("disabled");
+        if (chatWorkspace && !chatWorkspace.hidden) {
+          chatsRefresh?.removeAttribute("disabled");
+        }
       }
     };
 
@@ -2684,15 +2695,17 @@
           detailName.textContent = account.display_name || account.username || "Telegram 账号";
         }
         if (detailMeta) {
-          detailMeta.textContent = `${account.username ? `@${account.username} · ` : ""}${formatPhone(account.phone_number)} · ${statusLabels[account.status] || account.status}`;
+          const state = accountStatus(account);
+          detailMeta.textContent = `${account.username ? `@${account.username} · ` : ""}${formatPhone(account.phone_number)} · ${state.label}`;
         }
-        const online = account.status === "online";
-        offlineState?.toggleAttribute("hidden", online);
-        chatWorkspace?.toggleAttribute("hidden", !online);
-        if (!online) {
+        const state = accountStatus(account);
+        const available = state.key === "online";
+        offlineState?.toggleAttribute("hidden", available);
+        chatWorkspace?.toggleAttribute("hidden", !available);
+        if (!available) {
           chatsRefresh?.setAttribute("disabled", "");
           if (offlineCopy) {
-            offlineCopy.textContent = "该账号的 Telegram 授权已失效。请返回账号列表重新扫码登录，登录成功后再查看会话。";
+            offlineCopy.textContent = state.reason || "该账号当前不可用，请返回账号列表重新校验或重新登录。";
           }
           return;
         }
@@ -2703,6 +2716,7 @@
         }
         offlineState?.removeAttribute("hidden");
         chatWorkspace?.setAttribute("hidden", "");
+        chatsRefresh?.setAttribute("disabled", "");
         if (offlineCopy) {
           offlineCopy.textContent = error.message;
         }

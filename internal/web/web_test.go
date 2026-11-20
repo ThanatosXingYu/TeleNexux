@@ -260,7 +260,7 @@ func TestAccountsPageRendersTelegramLoginFlow(t *testing.T) {
 		`data-qr-countdown`,
 		`data-login-view-chat`,
 		`data-login-view-web`,
-		`class="menu-group current"`,
+		`class="menu-group is-open current"`,
 		`class="submenu-item active" href="/accounts"`,
 	} {
 		if !strings.Contains(body, expected) {
@@ -351,15 +351,68 @@ func TestSystemHealthOpensServiceStatus(t *testing.T) {
 func TestNestedRoutesKeepTheirParentMenuExpanded(t *testing.T) {
 	groups := navigation("/system/health")
 	for _, group := range groups {
-		if group.ID != "system" {
+		if group.Path != "" {
 			continue
 		}
-		if !group.Active {
-			t.Fatal("system menu group must be active on /system/health")
+		wantOpen := group.ID == "system"
+		if group.Open != wantOpen {
+			t.Errorf("group %q Open = %t, want %t", group.ID, group.Open, wantOpen)
 		}
-		return
+		wantCurrent := wantOpen
+		if group.Current != wantCurrent {
+			t.Errorf("group %q Current = %t, want %t", group.ID, group.Current, wantCurrent)
+		}
 	}
-	t.Fatal("system menu group was not found")
+}
+
+func TestOnlyCurrentNavigationGroupIsMarkedCurrent(t *testing.T) {
+	handler := newTestHandler(t)
+	request := httptest.NewRequest(http.MethodGet, "/accounts", nil)
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	body := recorder.Body.String()
+	if count := strings.Count(body, `class="menu-group is-open current" data-menu-group=`); count != 1 {
+		t.Fatalf("current navigation group count = %d, want 1", count)
+	}
+	if !strings.Contains(body, `class="menu-group is-open current" data-menu-group="accounts"`) {
+		t.Fatal("accounts navigation group must be current")
+	}
+	if !strings.Contains(body, `class="menu-group" data-menu-group="monitor"`) {
+		t.Fatal("other navigation groups must be collapsed and lack current styling")
+	}
+}
+
+func TestAccountsTableKeepsAccountColumnShape(t *testing.T) {
+	t.Parallel()
+
+	handler := newTestHandler(t)
+	request := httptest.NewRequest(http.MethodGet, "/accounts", nil)
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	body := recorder.Body.String()
+	for _, expected := range []string{
+		`<th class="account-select-column">`,
+		`<th>账号</th>`,
+		`<th>手机号</th>`,
+		`<th>用户名</th>`,
+		`<th>代理</th>`,
+		`<th>状态</th>`,
+		`<th>操作</th>`,
+	} {
+		if !strings.Contains(body, expected) {
+			t.Fatalf("accounts table is missing %q", expected)
+		}
+	}
+	if strings.Contains(body, `<th>最近校验</th>`) {
+		t.Fatal("accounts table must keep verification time inside the action column")
+	}
+	if strings.Contains(body, `class="accounts-table" data`) {
+		t.Fatal("accounts table layout must not depend on runtime data attributes")
+	}
 }
 
 func TestAccountDetailRendersChatViewer(t *testing.T) {

@@ -21,19 +21,19 @@
         <nav class="menu" aria-label="功能菜单">
           {{range .Navigation}}
             {{if .Path}}
-              <a class="menu-entry{{if .Active}} active{{end}}" href="{{.Path}}" {{if .Active}}aria-current="page"{{end}} data-menu-tip="{{.Label}}">
+              <a class="menu-entry{{if .Current}} active{{end}}" href="{{.Path}}" {{if .Current}}aria-current="page"{{end}} data-menu-tip="{{.Label}}">
                 <span class="icon icon-{{.Icon}}" aria-hidden="true"></span>
                 <span class="menu-text">{{.Label}}</span>
               </a>
             {{else}}
-              <div class="menu-group{{if .Active}} current{{end}}" data-menu-group="{{.ID}}">
+              <div class="menu-group{{if .Open}} is-open{{end}}{{if .Current}} current{{end}}" data-menu-group="{{.ID}}">
                 <button class="menu-submenu-title" type="button"
-                  aria-expanded="{{if .Active}}true{{else}}false{{end}}" aria-controls="submenu-{{.ID}}" data-submenu-toggle data-menu-tip="{{.Label}}">
+                  aria-expanded="{{if .Open}}true{{else}}false{{end}}" aria-controls="submenu-{{.ID}}" data-submenu-toggle data-menu-tip="{{.Label}}">
                   <span class="icon icon-{{.Icon}}" aria-hidden="true"></span>
                   <span class="menu-text">{{.Label}}</span>
                   <span class="icon icon-chevron-down menu-chevron" aria-hidden="true"></span>
                 </button>
-                <div class="submenu{{if .Active}} is-open{{end}}" id="submenu-{{.ID}}">
+                <div class="submenu{{if .Open}} is-open{{end}}" id="submenu-{{.ID}}">
                   <div class="submenu-inner">
                     {{range .Items}}
                       <a class="submenu-item{{if eq .Path $.ActivePath}} active{{end}}" href="{{.Path}}" {{if eq .Path $.ActivePath}}aria-current="page"{{end}}>

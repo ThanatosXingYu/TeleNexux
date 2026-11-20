@@ -145,6 +145,10 @@ a {
   box-shadow: inset 4px 0 0 rgba(255, 255, 255, 0.72);
 }
 
+.menu-group.is-open > .menu-submenu-title {
+  color: #fff;
+}
+
 .menu-group.current > .menu-submenu-title {
   background: var(--sidebar-selected);
   color: #fff;
@@ -2182,14 +2186,39 @@ a {
 
 .accounts-table {
   width: 100%;
-  min-width: 1120px;
+  min-width: 1040px;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 13px;
 }
 
 .account-select-column {
-  width: 36px;
+  width: 4%;
   padding-right: 4px !important;
+}
+
+.accounts-table th:nth-child(2) {
+  width: 19%;
+}
+
+.accounts-table th:nth-child(3) {
+  width: 15%;
+}
+
+.accounts-table th:nth-child(4) {
+  width: 14%;
+}
+
+.accounts-table th:nth-child(5) {
+  width: 9%;
+}
+
+.accounts-table th:nth-child(6) {
+  width: 12%;
+}
+
+.accounts-table th:nth-child(7) {
+  width: 27%;
 }
 
 .account-select-column input,
@@ -2202,7 +2231,8 @@ a {
 
 .accounts-table th,
 .accounts-table td {
-  padding: 14px 12px;
+  min-width: 0;
+  padding: 14px 8px;
   border-bottom: 1px solid var(--border);
   text-align: left;
   vertical-align: middle;
@@ -2227,7 +2257,7 @@ a {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 170px;
+  min-width: 0;
 }
 
 .account-monogram {
@@ -2267,10 +2297,29 @@ a {
 }
 
 .account-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
+}
+
+.account-actions .button {
+  width: 100%;
+  min-width: 0;
+  padding: 0 7px;
+  font-size: 12px;
+}
+
+.account-row-actions {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.account-row-updated {
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 1.35;
 }
 
 .account-identity-copy {
@@ -2294,7 +2343,9 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 190px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   padding: 2px 5px;
   border: 0;
   border-radius: 4px;
@@ -2311,6 +2362,7 @@ a {
 }
 
 .copy-value > span:first-child {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2337,20 +2389,33 @@ a {
   border-radius: 999px;
   font-size: 11px;
   font-weight: 550;
+  white-space: nowrap;
 }
 
 .account-status-copy {
-  display: inline-flex;
-  max-width: 220px;
+  display: flex;
+  max-width: 100%;
+  min-width: 0;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 5px;
 }
 
+.account-status-copy .account-status {
+  align-self: flex-start;
+}
+
 .account-status-copy small {
+  display: -webkit-box;
+  overflow: hidden;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 10px;
   line-height: 1.35;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .account-status::before {
@@ -2392,10 +2457,14 @@ a {
 }
 
 .proxy-summary {
-  display: inline-flex;
-  max-width: 190px;
+  display: block;
+  overflow: hidden;
+  max-width: 100%;
+  min-width: 0;
   color: var(--text-secondary);
-  overflow-wrap: anywhere;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .proxy-summary.is-configured {
@@ -3455,6 +3524,34 @@ a {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .account-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .account-filter-search {
+    grid-column: 1 / -1;
+  }
+
+  .account-filters > .button {
+    width: 100%;
+  }
+
+  .account-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .account-toolbar .heading-actions {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .account-toolbar .heading-actions .button {
+    width: 100%;
+    white-space: nowrap;
+  }
+
   .stats-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -3616,11 +3713,15 @@ a {
 
   .accounts-mobile-list {
     display: grid;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
 
   .accounts-mobile-list > .account-mobile-card {
     display: grid;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
     padding: 16px;
     border: 1px solid var(--border);
@@ -3647,6 +3748,10 @@ a {
   .account-mobile-card-header .account-identity {
     min-width: 0;
     flex: 1;
+  }
+
+  .account-mobile-card-header .account-status-copy {
+    max-width: 44%;
   }
 
   .account-mobile-details {
@@ -3694,6 +3799,11 @@ a {
   }
 
   .account-mobile-card > .account-actions .button {
+    min-width: 0;
+    padding-inline: 6px;
+  }
+
+  .account-mobile-card > .account-actions .button {
     justify-content: center;
   }
 
@@ -3729,6 +3839,10 @@ a {
 }
 
 @media (max-width: 500px) {
+  .account-toolbar .heading-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .stats-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -3801,6 +3915,88 @@ a {
 }
 
 @media (max-width: 1100px) {
+  .accounts-table,
+  .accounts-table-wrap {
+    display: none;
+  }
+
+  .accounts-mobile-list {
+    display: grid;
+    gap: 10px;
+  }
+
+  .accounts-mobile-list > .account-mobile-card {
+    display: grid;
+    gap: 14px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+
+  .account-mobile-card-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .account-mobile-select {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 34px;
+    flex: 0 0 28px;
+  }
+
+  .account-mobile-card-header .account-identity {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .account-mobile-details {
+    display: grid;
+    gap: 9px;
+    margin: 0;
+    padding: 12px 0;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .account-mobile-details > div {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 8px;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .account-mobile-details dt {
+    color: var(--text-secondary);
+    font-size: 12px;
+  }
+
+  .account-mobile-details dd {
+    min-width: 0;
+    margin: 0;
+    color: var(--text);
+    font-size: 13px;
+  }
+
+  .account-mobile-details .copy-value {
+    max-width: 100%;
+  }
+
+  .account-mobile-card > .account-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .account-mobile-card > .account-actions .button {
+    justify-content: center;
+  }
+
   .business-filter-form {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
