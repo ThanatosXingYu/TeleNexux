@@ -140,6 +140,7 @@ func TestAccountRealtimeHealthDistinguishesPollingFallback(t *testing.T) {
 func TestAccountHealthConclusionPrioritizesUnavailableCapabilities(t *testing.T) {
 	conclusion, reason := accountHealthConclusion(AccountCapabilities{
 		Authorization: AccountCapability{Status: AccountCapabilityHealthy},
+		Realtime:      AccountCapability{Status: AccountCapabilityHealthy},
 		Collection:    AccountCapability{Status: AccountCapabilityDegraded, Reason: "积压"},
 		Indexing:      AccountCapability{Status: AccountCapabilityHealthy},
 		Proxy:         AccountCapability{Status: AccountCapabilityHealthy},
@@ -148,6 +149,25 @@ func TestAccountHealthConclusionPrioritizesUnavailableCapabilities(t *testing.T)
 	})
 	if conclusion != AccountHealthDegraded || reason != "积压" {
 		t.Fatalf("accountHealthConclusion() = %q, %q", conclusion, reason)
+	}
+}
+
+func TestAccountHealthConclusionKeepsPollingCollectionWhenOnlyListenerDegrades(t *testing.T) {
+	conclusion, reason := accountHealthConclusion(AccountCapabilities{
+		Connectivity:  AccountCapability{Status: AccountCapabilityHealthy},
+		Authorization: AccountCapability{Status: AccountCapabilityHealthy},
+		Verification:  AccountCapability{Status: AccountCapabilityHealthy},
+		Realtime: AccountCapability{
+			Status: AccountCapabilityDegraded,
+			Reason: "实时监听已断开；周期轮询与补漏仍可用",
+		},
+		Collection:  AccountCapability{Status: AccountCapabilityHealthy, Reason: "1 个采集目标可推进 checkpoint"},
+		Indexing:    AccountCapability{Status: AccountCapabilityHealthy},
+		Proxy:       AccountCapability{Status: AccountCapabilityNotApplicable},
+		SearchIndex: AccountCapability{Status: AccountCapabilityHealthy},
+	})
+	if conclusion != AccountHealthCollectable || reason != "授权、采集、通知和索引均已就绪" {
+		t.Fatalf("listener-only degradation conclusion = %q, %q", conclusion, reason)
 	}
 }
 

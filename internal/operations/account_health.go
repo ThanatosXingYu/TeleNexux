@@ -586,7 +586,6 @@ func accountHealthConclusion(capabilities AccountCapabilities) (string, string) 
 		capabilities.Connectivity,
 		capabilities.Authorization,
 		capabilities.Verification,
-		capabilities.Realtime,
 		capabilities.Collection,
 	}
 	investigationChecks := []AccountCapability{
