@@ -352,6 +352,97 @@ func TestTelegramClientMessageLoadingIsOwnedByActiveRequest(t *testing.T) {
 	}
 }
 
+func TestTelegramClientProfileSurvivesInPlaceRefresh(t *testing.T) {
+	content, err := os.ReadFile("telegram_client.js")
+	if err != nil {
+		t.Fatalf("read telegram_client.js: %v", err)
+	}
+	script := string(content)
+	selectStart := strings.Index(script, "  const selectChat = (chat, options = {}) => {")
+	selectEnd := strings.Index(script[selectStart:], "  const messageCacheKey =")
+	if selectStart < 0 || selectEnd <= 0 {
+		t.Fatal("chat selection behavior is missing")
+	}
+	selectChatBehavior := strings.TrimSuffix(strings.TrimSpace(
+		script[selectStart:selectStart+selectEnd],
+	), "};") + "};"
+
+	testScript := `
+const assert = require("node:assert/strict");
+let updateProfileCalls = 0;
+let setProfileOpenCalls = 0;
+let updateSelectedChatRowCalls = 0;
+const state = {
+  selectedChat: {id: "user:101", type: "user", peer_id: 101, title: "Ada"},
+  selectedChatID: "user:101",
+  profileRequest: 0,
+  messageCache: new Map(),
+  messages: [],
+  nextBeforeID: 0,
+  messagesRequest: 0,
+};
+const elements = {
+  profilePanel: {hidden: false},
+};
+const root = {dataset: {}};
+const updateSelectedChatRow = () => {
+  updateSelectedChatRowCalls += 1;
+};
+const updateProfile = () => {
+  updateProfileCalls += 1;
+};
+const setProfileOpen = (open) => {
+  setProfileOpenCalls += 1;
+  assert.equal(open, true);
+  elements.profilePanel.hidden = false;
+};
+const accountVerified = () => true;
+const accountAvailable = () => true;
+const messageCacheKey = () => "unused";
+const cachedMessagesFresh = () => false;
+const resetMediaPreviews = () => {};
+const setSelectionMode = () => {};
+const hideContextMenu = () => {};
+const applyAvatar = () => {};
+const chatAvatarURL = () => "";
+const loadProfile = () => {};
+const renderMessages = () => {};
+const loadMessages = () => {};
+const showNotice = () => {};
+const typeLabels = {user: "私聊"};
+
+` + selectChatBehavior + `
+
+const refreshed = {id: "user:101", type: "user", peer_id: 101, title: "Ada refreshed"};
+selectChat(refreshed, {keepProfileOpen: true});
+assert.equal(updateProfileCalls, 1, "open profile must be refreshed in place");
+assert.equal(setProfileOpenCalls, 1, "open profile must remain open");
+assert.equal(updateSelectedChatRowCalls, 1, "selected row must still refresh");
+assert.equal(state.selectedChat, refreshed, "refreshed chat data must replace the cached selection");
+
+updateProfileCalls = 0;
+setProfileOpenCalls = 0;
+elements.profilePanel.hidden = true;
+selectChat(refreshed, {keepProfileOpen: true});
+assert.equal(updateProfileCalls, 0, "closed profile must not refresh");
+assert.equal(setProfileOpenCalls, 0, "closed profile must not open itself");
+
+updateProfileCalls = 0;
+setProfileOpenCalls = 0;
+elements.profilePanel.hidden = false;
+selectChat({id: "user:202", type: "user", peer_id: 202, title: "Grace"}, {
+  keepProfileOpen: true,
+});
+assert.equal(updateProfileCalls, 2, "switching chats must update the open profile");
+assert.equal(setProfileOpenCalls, 1, "switching chats must keep the profile open");
+`
+	cmd := exec.Command("node", "-e", testScript)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("telegram_client.js profile refresh behavior failed: %v\n%s", err, output)
+	}
+}
+
 func TestTelegramClientCompletesMediaSlotWhenPreviewLeavesDocument(t *testing.T) {
 	content, err := os.ReadFile("telegram_client.js")
 	if err != nil {

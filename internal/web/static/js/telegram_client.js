@@ -1073,6 +1073,10 @@
           (chat.id || `${chat.type}:${chat.peer_id}`)) {
       state.selectedChat = chat;
       updateSelectedChatRow();
+      if (keepProfileOpen) {
+        updateProfile(state.selectedChat);
+        setProfileOpen(true);
+      }
       return;
     }
     state.selectedChat = chat;
