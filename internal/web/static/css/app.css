@@ -4906,6 +4906,12 @@ a {
   margin-top: 22px;
 }
 
+.table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+
 .settings-toolbar {
   padding: 0 14px 0 4px;
 }

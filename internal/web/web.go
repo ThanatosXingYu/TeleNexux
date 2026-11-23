@@ -26,6 +26,7 @@ type pageData struct {
 	SettingsTab string
 	Breadcrumbs []breadcrumb
 	Navigation  []navGroup
+	SearchItems []navItem
 	Account     accountSummary
 	AccountID   int64
 	Permissions []string
@@ -470,9 +471,22 @@ func (r *Renderer) notFound(w http.ResponseWriter, req *http.Request, session Se
 
 func (r *Renderer) render(w http.ResponseWriter, data pageData) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	data.SearchItems = searchItems(data.Navigation)
 	if err := r.templates.ExecuteTemplate(w, "layout", data); err != nil {
 		http.Error(w, "render page", http.StatusInternalServerError)
 	}
+}
+
+func searchItems(groups []navGroup) []navItem {
+	items := make([]navItem, 0, len(groups))
+	for _, group := range groups {
+		if group.Path != "" {
+			items = append(items, navItem{Label: group.Label, Path: group.Path})
+			continue
+		}
+		items = append(items, group.Items...)
+	}
+	return items
 }
 
 func secureHeaders(next http.Handler) http.Handler {

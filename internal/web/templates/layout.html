@@ -138,13 +138,11 @@
           <input type="search" placeholder="输入页面名称" data-page-search autocomplete="off">
         </label>
         <ul class="search-results" data-search-results>
-          <li><a href="/accounts">账号列表</a></li>
-          <li><a href="/monitor">实时监控</a></li>
-          <li><a href="/messages">消息记录</a></li>
-          <li><a href="/correlations">关联分析</a></li>
-          <li><a href="/cases">案件调查</a></li>
-          <li><a href="/system">系统设置</a></li>
+          {{range .SearchItems}}
+          <li><a href="{{.Path}}">{{.Label}}</a></li>
+          {{end}}
         </ul>
+        <p class="muted search-empty" data-search-empty hidden>未找到匹配页面。</p>
       </section>
     </div>
     <div class="overlay-panel" id="notification-panel" hidden>

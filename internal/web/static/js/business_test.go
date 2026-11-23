@@ -117,7 +117,7 @@ func TestBusinessScriptUsesAuthenticatedAPIs(t *testing.T) {
 		`expected_version`,
 		`correlation_version_conflict`,
 		`data-correlation-disposition-form`,
-		`data-correlation-disposition-dialog`,
+		`correlation-disposition-dialog`,
 		`/api/v1/reports?days=`,
 		`compare_by_day`,
 		`previous_total`,

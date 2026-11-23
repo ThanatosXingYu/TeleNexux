@@ -14,7 +14,7 @@
   <span class="badge badge-neutral" data-settings-state>读取中</span>
 </section>
 
-<form class="settings-form" data-settings-form>
+<div class="settings-form" data-settings-form>
   <div class="settings-layout settings-tabbed-layout">
     <section id="settings-panel-basic" class="card settings-card" role="tabpanel" aria-labelledby="settings-tab-basic" data-settings-panel="basic" {{if ne .SettingsTab "basic"}}hidden{{end}}>
       <div class="card-header">
@@ -153,7 +153,7 @@
       <div class="table-scroll">
         <table class="data-table" data-auth-users-table>
           <thead>
-            <tr><th>用户名</th><th>角色</th><th>状态</th></tr>
+            <tr><th>用户名</th><th>角色</th><th>操作</th></tr>
           </thead>
           <tbody data-auth-users-body>
             <tr><td colspan="3">正在读取本地用户...</td></tr>
@@ -257,12 +257,12 @@
     </section>
 
     <div class="settings-actions" data-settings-actions {{if or (eq .SettingsTab "page") (eq .SettingsTab "display") (eq .SettingsTab "device") (eq .SettingsTab "security") (eq .SettingsTab "access") (eq .SettingsTab "status")}}hidden{{end}}>
-      <button class="button button-primary" type="submit">
+      <button class="button button-primary" type="button" data-settings-save>
         <span class="icon icon-circle-check" aria-hidden="true"></span>
         保存设置
       </button>
       <p class="form-notice" data-settings-notice hidden></p>
     </div>
   </div>
-</form>
+</div>
 {{end}}

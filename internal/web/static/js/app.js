@@ -450,11 +450,17 @@
 
   const searchInput = document.querySelector("[data-page-search]");
   const searchResults = document.querySelectorAll("[data-search-results] li");
+  const searchEmpty = document.querySelector("[data-search-empty]");
   searchInput?.addEventListener("input", () => {
     const query = searchInput.value.trim().toLowerCase();
+    let visible = 0;
     searchResults.forEach((item) => {
       item.hidden = Boolean(query) && !item.textContent.toLowerCase().includes(query);
+      if (!item.hidden) {
+        visible += 1;
+      }
     });
+    searchEmpty?.toggleAttribute("hidden", visible > 0);
   });
 
   document.querySelectorAll("[data-theme]").forEach((button) => {
@@ -3095,6 +3101,7 @@
     const settingsTabs = [...document.querySelectorAll("[data-settings-tab]")];
     const settingsPanels = [...document.querySelectorAll("[data-settings-panel]")];
     const settingsActions = document.querySelector("[data-settings-actions]");
+    const settingsSave = document.querySelector("[data-settings-save]");
     const healthStatus = document.querySelector("[data-health-status]");
     const healthChecked = document.querySelector("[data-health-checked]");
     const healthChecks = document.querySelector("[data-health-checks]");
@@ -3112,6 +3119,7 @@
     const accessAuditRefresh = document.querySelector("[data-access-audit-refresh]");
     const accessAuditLink = document.querySelector(".access-audit-link");
     const readOnlySettingsTabs = new Set(["page", "display", "device", "security", "access", "status"]);
+    let canWriteSettings = false;
 
     const activateSettingsTab = (name, updateURL = false) => {
       settingsTabs.forEach((button) => {
@@ -3123,7 +3131,10 @@
       settingsPanels.forEach((panel) => {
         panel.hidden = panel.dataset.settingsPanel !== name;
       });
-      settingsActions?.toggleAttribute("hidden", readOnlySettingsTabs.has(name));
+      settingsActions?.toggleAttribute(
+        "hidden",
+        readOnlySettingsTabs.has(name) || !canWriteSettings,
+      );
       if (updateURL) {
         const url = new URL(window.location.href);
         if (name === "basic") {
@@ -3239,7 +3250,7 @@
     const permissionLabels = {
       "audit:read": "读取操作审计",
       "case:read": "读取调查案件",
-      "case:write": "创建和修改调查案件",
+      "case:write": "创建和修改调查案件，处置关联线索",
       "chat:operate": "转发和删除 Telegram 消息",
       "chat:read": "读取账号会话和消息",
       "account:write": "维护账号与重新授权",
@@ -3248,7 +3259,9 @@
       "monitor:write": "修改监控规则与任务",
       "retention:read": "读取法律保留",
       "retention:write": "修改法律保留",
+      "settings:read": "读取系统配置",
       "settings:write": "修改系统运行配置",
+      "user:read": "读取本地用户和角色",
       "user:write": "维护本地用户和角色",
     };
     const auditActionLabels = {
@@ -3263,6 +3276,7 @@
       api: "系统接口",
       case: "调查案件",
       chat: "会话",
+      correlation: "关联线索",
       legal_hold: "法律保留",
       monitor_alert: "监控告警",
       monitor_rule: "监控规则",
@@ -3645,9 +3659,8 @@
 
     healthRefresh?.addEventListener("click", loadHealth);
 
-    settingsForm.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const button = settingsForm.querySelector("button[type='submit']");
+    settingsSave?.addEventListener("click", async () => {
+      const button = settingsSave;
       const data = new FormData(settingsForm);
       const payload = {
         app_env: String(data.get("app_env") || "").trim(),
@@ -3683,7 +3696,18 @@
     loadHealth();
     loadAuthUsers();
     requestJSON("/api/v1/auth/session")
-      .then(renderAccessRoles)
+      .then((session) => {
+        const permissions = Array.isArray(session?.permissions)
+          ? new Set(session.permissions)
+          : new Set();
+        canWriteSettings = permissions.has("settings:write");
+        settingsSave?.toggleAttribute("hidden", !canWriteSettings);
+        activateSettingsTab(
+          settingsTabs.find((button) => button.classList.contains("active"))
+            ?.dataset.settingsTab || "basic",
+        );
+        renderAccessRoles(session);
+      })
       .catch((error) => showNotice(accessNotice, error.message, true));
     loadAccessAudit();
   }

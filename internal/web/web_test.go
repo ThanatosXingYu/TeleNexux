@@ -335,6 +335,8 @@ func TestSystemPageRendersEditableSettings(t *testing.T) {
 	body := recorder.Body.String()
 	for _, expected := range []string{
 		`data-settings-form`,
+		`<div class="settings-form" data-settings-form>`,
+		`type="button" data-settings-save`,
 		`name="app_env"`,
 		`name="log_level"`,
 		`name="telegram_api_id"`,
@@ -357,6 +359,9 @@ func TestSystemPageRendersEditableSettings(t *testing.T) {
 	}
 	if strings.Contains(body, "系统设置尚未接入") {
 		t.Error("system page must not render the generic placeholder")
+	}
+	if strings.Contains(body, "<form class=\"settings-form\" data-settings-form>") {
+		t.Error("settings form must not nest the local user creation form")
 	}
 	for _, removedField := range []string{`name="code_url"`, `name="code_source"`, `name="fetch_code"`} {
 		if strings.Contains(body, removedField) {
