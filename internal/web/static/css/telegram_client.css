@@ -102,10 +102,13 @@ textarea:focus-visible {
 .icon-inbox { --icon-source: url("/static/img/icons/inbox.svg"); }
 .icon-info { --icon-source: url("/static/img/icons/info.svg"); }
 .icon-menu { --icon-source: url("/static/img/icons/menu.svg"); }
+.icon-image { --icon-source: url("/static/img/icons/grid.svg"); }
+.icon-mic { --icon-source: url("/static/img/icons/phone.svg"); }
 .icon-messages-square { --icon-source: url("/static/img/icons/messages-square.svg"); }
 .icon-paperclip { --icon-source: url("/static/img/icons/paperclip.svg"); }
 .icon-phone { --icon-source: url("/static/img/icons/phone.svg"); }
 .icon-pin { --icon-source: url("/static/img/icons/pin.svg"); }
+.icon-play { --icon-source: url("/static/img/icons/video.svg"); }
 .icon-refresh-cw { --icon-source: url("/static/img/icons/refresh-cw.svg"); }
 .icon-search { --icon-source: url("/static/img/icons/search.svg"); }
 .icon-send { --icon-source: url("/static/img/icons/send.svg"); }
@@ -628,7 +631,10 @@ textarea:focus-visible {
 .tg-avatar-profile {
   width: 112px;
   height: 112px;
+  max-width: 100%;
   font-size: 38px;
+  contain: layout paint;
+  isolation: isolate;
 }
 
 .tg-chatlist-state,
@@ -1109,6 +1115,89 @@ textarea:focus-visible {
   font-size: 12px;
 }
 
+.tg-media-preview {
+  display: flex;
+  position: relative;
+  overflow: hidden;
+  width: min(320px, 100%);
+  min-height: 120px;
+  margin: 5px 0 0;
+  flex-direction: column;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.tg-media-preview img {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+  object-fit: contain;
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.tg-media-preview figcaption {
+  overflow: hidden;
+  padding: 6px 8px 7px;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tg-media-preview-error {
+  display: grid;
+  min-height: 120px;
+  padding: 12px;
+  color: #b8c5d0;
+  font-size: 12px;
+  place-items: center;
+  text-align: center;
+}
+
+.tg-file-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: min(320px, 100%);
+  margin-top: 5px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.tg-file-card > .icon {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  color: #9ecfff;
+}
+
+.tg-file-copy {
+  display: flex;
+  overflow: hidden;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tg-file-copy strong,
+.tg-file-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tg-file-copy strong {
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.tg-file-copy small {
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 11px;
+}
+
 .tg-message-meta {
   display: flex;
   align-items: center;
@@ -1282,27 +1371,43 @@ textarea:focus-visible {
 }
 
 .tg-profile-edit {
-  padding: 5px 9px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--tg-primary);
+  padding: 6px 11px;
+  border: 1px solid rgba(54, 133, 250, 0.28);
+  border-radius: 9px;
+  background: rgba(54, 133, 250, 0.12);
+  color: #8fc2ff;
   cursor: pointer;
   font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .tg-profile-edit:hover {
-  background: var(--tg-hover);
+  background: rgba(54, 133, 250, 0.2);
 }
 
 .tg-profile-body {
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 32px 16px 24px;
   text-align: center;
 }
 
 .tg-profile-body .tg-avatar {
+  width: 112px;
+  height: 112px;
   margin: 0 auto 16px;
+  flex: 0 0 112px;
+  pointer-events: none;
+}
+
+.tg-profile-body .tg-avatar img,
+.tg-profile-body .tg-avatar .tg-avatar-fallback {
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  max-height: 100%;
+  object-fit: cover;
 }
 
 .tg-profile-body h2 {
@@ -1610,6 +1715,11 @@ textarea:focus-visible {
 .tg-delete-scope label:has(input:checked) {
   border-color: var(--tg-primary);
   background: rgba(54, 133, 250, 0.12);
+}
+
+.tg-delete-scope label.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
 }
 
 .tg-delete-scope input {

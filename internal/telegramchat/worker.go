@@ -261,6 +261,10 @@ func (s *Service) classifyTelegramError(err error) error {
 		errors.Is(err, ErrPeerNotFound) ||
 		errors.Is(err, ErrFloodWait) ||
 		errors.Is(err, ErrTimeout) ||
+		errors.Is(err, ErrDeleteRejected) ||
+		errors.Is(err, ErrDeleteForbidden) ||
+		errors.Is(err, ErrDeleteFailed) ||
+		errors.Is(err, ErrNoMediaPreview) ||
 		errors.Is(err, ErrTelegram) {
 		return err
 	}

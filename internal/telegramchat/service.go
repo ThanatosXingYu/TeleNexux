@@ -18,13 +18,17 @@ import (
 )
 
 var (
-	ErrNotConfigured  = errors.New("Telegram chat service is not configured")
-	ErrSessionMissing = errors.New("Telegram account session is missing")
-	ErrSessionInvalid = errors.New("Telegram account session is invalid")
-	ErrPeerNotFound   = errors.New("Telegram chat was not found")
-	ErrFloodWait      = errors.New("Telegram request is rate limited")
-	ErrTimeout        = errors.New("Telegram request timed out")
-	ErrTelegram       = errors.New("Telegram request failed")
+	ErrNotConfigured   = errors.New("Telegram chat service is not configured")
+	ErrSessionMissing  = errors.New("Telegram account session is missing")
+	ErrSessionInvalid  = errors.New("Telegram account session is invalid")
+	ErrPeerNotFound    = errors.New("Telegram chat was not found")
+	ErrFloodWait       = errors.New("Telegram request is rate limited")
+	ErrTimeout         = errors.New("Telegram request timed out")
+	ErrTelegram        = errors.New("Telegram request failed")
+	ErrDeleteRejected  = errors.New("Telegram rejected the message deletion")
+	ErrDeleteForbidden = errors.New("Telegram forbids the message deletion")
+	ErrDeleteFailed    = errors.New("Telegram message deletion failed")
+	ErrNoMediaPreview  = errors.New("Telegram media has no safe preview")
 )
 
 type FloodWaitError struct {
@@ -67,15 +71,19 @@ type Message struct {
 	Media     *MediaReference `json:"media,omitempty"`
 	SentAt    time.Time       `json:"sent_at"`
 	Outgoing  bool            `json:"outgoing"`
+	Direction string          `json:"direction,omitempty"`
+	Service   bool            `json:"service,omitempty"`
 }
 
 type MediaReference struct {
 	Type     string `json:"type,omitempty"`
 	Kind     string `json:"kind,omitempty"`
-	ID       int64  `json:"id,omitempty"`
-	DCID     int    `json:"dc_id,omitempty"`
+	Visual   bool   `json:"visual,omitempty"`
+	Preview  bool   `json:"preview,omitempty"`
+	Playable bool   `json:"playable,omitempty"`
 	MimeType string `json:"mime_type,omitempty"`
 	FileName string `json:"file_name,omitempty"`
+	Duration int    `json:"duration,omitempty"`
 	Size     int64  `json:"size,omitempty"`
 	Width    int    `json:"width,omitempty"`
 	Height   int    `json:"height,omitempty"`
@@ -83,9 +91,19 @@ type MediaReference struct {
 	Video    bool   `json:"video,omitempty"`
 	Voice    bool   `json:"voice,omitempty"`
 	Round    bool   `json:"round,omitempty"`
-	// Telegram file locators remain backend-only and must not reach browser responses.
+
+	// Metadata needed only for local evidence indexing. These fields are never
+	// serialized to the browser and do not contain reusable Telegram locators.
+	ID            int64  `json:"-"`
+	DCID          int    `json:"-"`
 	AccessHash    int64  `json:"-"`
 	FileReference []byte `json:"-"`
+	ThumbSize     string `json:"-"`
+}
+
+type MediaPreview struct {
+	Data        []byte
+	ContentType string
 }
 
 type MessagePage struct {
@@ -94,6 +112,23 @@ type MessagePage struct {
 	Limit        int       `json:"limit"`
 	NextBeforeID int       `json:"next_before_id,omitempty"`
 }
+
+type CachedConversation struct {
+	Items        []Message `json:"items"`
+	NextBeforeID int       `json:"next_before_id,omitempty"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+type cachedConversation struct {
+	page      MessagePage
+	updatedAt time.Time
+}
+
+const (
+	conversationCacheTTL   = 30 * time.Minute
+	conversationCacheLimit = 64
+	conversationCacheItems = 300
+)
 
 // DeletionNotice carries the minimum stable fields from a Telegram deletion
 // update. An unknown peer type means the update did not identify a chat.
@@ -130,10 +165,14 @@ type Service struct {
 	deletionPending []DeletionNotice
 	deletionDone    chan struct{}
 
-	peerMu   sync.RWMutex
-	peers    map[string]cachedPeer
-	avatarMu sync.RWMutex
-	avatars  map[string]cachedAvatar
+	peerMu    sync.RWMutex
+	peers     map[string]cachedPeer
+	avatarMu  sync.RWMutex
+	avatars   map[string]cachedAvatar
+	mediaMu   sync.RWMutex
+	media     map[string]cachedMediaPreview
+	historyMu sync.RWMutex
+	history   map[string]cachedConversation
 
 	proxyProvider accountproxy.DialProvider
 }
@@ -214,6 +253,8 @@ func NewServiceWithProxy(
 		deletions:        make(chan DeletionNotice, 64),
 		peers:            make(map[string]cachedPeer),
 		avatars:          make(map[string]cachedAvatar),
+		media:            make(map[string]cachedMediaPreview),
+		history:          make(map[string]cachedConversation),
 		proxyProvider:    proxyProvider,
 		deletionWake:     make(chan struct{}, 1),
 		deletionDone:     make(chan struct{}),
@@ -267,22 +308,173 @@ func (s *Service) Messages(
 		if err != nil {
 			return err
 		}
-		result, err := client.API().MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
-			Peer:     inputPeer,
-			OffsetID: beforeID,
-			Limit:    limit,
-		})
+		selfID, selfName, err := selfIdentity(ctx, client)
+		if err != nil {
+			return err
+		}
+		result, err := client.API().MessagesGetHistory(
+			ctx,
+			messageHistoryRequest(inputPeer, beforeID, limit),
+		)
 		if err != nil {
 			return err
 		}
 		s.cacheMessagesResult(accountID, result, time.Now())
-		page, err = mapMessages(result, limit)
+		page, err = mapMessages(
+			result,
+			limit,
+			selfID,
+			selfName,
+		)
 		return err
 	})
 	if err != nil {
 		return MessagePage{}, err
 	}
+	if beforeID == 0 {
+		s.writeConversationCache(accountID, peerType, peerID, page, time.Now())
+	}
 	return page, nil
+}
+
+func selfIdentity(ctx context.Context, client *telegram.Client) (int64, string, error) {
+	if self, err := client.Self(ctx); err == nil && self.GetID() > 0 {
+		return self.GetID(), userDisplayName(self), nil
+	}
+	all, err := client.API().UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
+	if err != nil {
+		return 0, "", err
+	}
+	for _, item := range all {
+		if self, ok := item.(*tg.User); ok && self.GetID() > 0 {
+			return self.GetID(), userDisplayName(self), nil
+		}
+	}
+	return 0, "", ErrTelegram
+}
+
+func messageHistoryRequest(
+	peer tg.InputPeerClass,
+	beforeID int,
+	limit int,
+) *tg.MessagesGetHistoryRequest {
+	addOffset := 0
+	if beforeID > 0 {
+		addOffset = -1
+	}
+	return &tg.MessagesGetHistoryRequest{
+		Peer:      peer,
+		OffsetID:  beforeID,
+		AddOffset: addOffset,
+		Limit:     limit,
+	}
+}
+
+func (s *Service) CachedConversation(
+	accountID int64,
+	peerType string,
+	peerID int64,
+) (CachedConversation, bool) {
+	if s == nil || accountID <= 0 || peerID <= 0 {
+		return CachedConversation{}, false
+	}
+	s.historyMu.RLock()
+	cached, ok := s.history[conversationCacheKey(accountID, peerType, peerID)]
+	s.historyMu.RUnlock()
+	if !ok {
+		return CachedConversation{}, false
+	}
+	if !cached.updatedAt.IsZero() && time.Since(cached.updatedAt) > conversationCacheTTL {
+		s.historyMu.Lock()
+		key := conversationCacheKey(accountID, peerType, peerID)
+		if current, exists := s.history[key]; exists && current.updatedAt.Equal(cached.updatedAt) {
+			delete(s.history, key)
+		}
+		s.historyMu.Unlock()
+		return CachedConversation{}, false
+	}
+	items := append([]Message(nil), cached.page.Items...)
+	return CachedConversation{
+		Items:        items,
+		NextBeforeID: cached.page.NextBeforeID,
+		UpdatedAt:    cached.updatedAt,
+	}, true
+}
+
+func (s *Service) RemoveCachedMessages(
+	accountID int64,
+	peerType string,
+	peerID int64,
+	messageIDs []int,
+) {
+	if s == nil || accountID <= 0 || peerID <= 0 {
+		return
+	}
+	removed := make(map[int]struct{}, len(messageIDs))
+	for _, id := range messageIDs {
+		if id > 0 {
+			removed[id] = struct{}{}
+		}
+	}
+	s.historyMu.Lock()
+	defer s.historyMu.Unlock()
+	key := conversationCacheKey(accountID, peerType, peerID)
+	cached, ok := s.history[key]
+	if !ok {
+		return
+	}
+	items := make([]Message, 0, len(cached.page.Items))
+	for _, message := range cached.page.Items {
+		if _, deleted := removed[message.ID]; !deleted {
+			items = append(items, message)
+		}
+	}
+	cached.page.Items = items
+	cached.updatedAt = time.Now()
+	s.history[key] = cached
+}
+
+func (s *Service) writeConversationCache(
+	accountID int64,
+	peerType string,
+	peerID int64,
+	page MessagePage,
+	at time.Time,
+) {
+	items := make([]Message, len(page.Items))
+	copy(items, page.Items)
+	page.Items = items
+	s.historyMu.Lock()
+	now := at.UTC()
+	for key, cached := range s.history {
+		if !cached.updatedAt.IsZero() && now.Sub(cached.updatedAt) > conversationCacheTTL {
+			delete(s.history, key)
+		}
+	}
+	if len(page.Items) > conversationCacheItems {
+		page.Items = append([]Message(nil), page.Items[len(page.Items)-conversationCacheItems:]...)
+	}
+	if _, exists := s.history[conversationCacheKey(accountID, peerType, peerID)]; !exists &&
+		len(s.history) >= conversationCacheLimit {
+		var oldestKey string
+		var oldestAt time.Time
+		for key, cached := range s.history {
+			if oldestKey == "" || cached.updatedAt.Before(oldestAt) {
+				oldestKey = key
+				oldestAt = cached.updatedAt
+			}
+		}
+		delete(s.history, oldestKey)
+	}
+	s.history[conversationCacheKey(accountID, peerType, peerID)] = cachedConversation{
+		page:      page,
+		updatedAt: now,
+	}
+	s.historyMu.Unlock()
+}
+
+func conversationCacheKey(accountID int64, peerType string, peerID int64) string {
+	return fmt.Sprintf("%d:%s:%d", accountID, strings.TrimSpace(peerType), peerID)
 }
 
 func (s *Service) withClient(

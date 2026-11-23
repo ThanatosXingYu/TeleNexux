@@ -192,6 +192,10 @@
               <dt>类型</dt>
               <dd data-profile-type>会话</dd>
             </div>
+            <div data-profile-status-row hidden>
+              <dt>最后上线</dt>
+              <dd data-profile-status>—</dd>
+            </div>
             <div data-profile-phone-row hidden>
               <dt>手机号</dt>
               <dd data-profile-phone>—</dd>
@@ -335,7 +339,7 @@
               <span><strong>为所有人删除</strong><small>有权限时，对方也会看不到这些消息。</small></span>
             </label>
           </fieldset>
-          <p class="tg-notice tg-notice-error" data-delete-error hidden></p>
+          <p class="tg-notice tg-notice-error" data-delete-error role="alert" tabindex="-1" hidden></p>
           <footer>
             <button class="tg-text-button" type="button" data-close-dialog>取消</button>
             <button class="tg-danger-button" type="submit">删除</button>

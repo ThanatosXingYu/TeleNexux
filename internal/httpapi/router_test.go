@@ -420,25 +420,32 @@ func (s *fakeTelegramAuthService) CancelQR(_ string) error {
 }
 
 type fakeTelegramChatService struct {
-	chats         telegramchat.ChatPage
-	messages      telegramchat.MessagePage
-	avatar        telegramchat.Avatar
-	chatsErr      error
-	messagesErr   error
-	avatarErr     error
-	validateErr   error
-	inspectErr    error
-	profile       telegramchat.Profile
-	deleteErr     error
-	sessionID     int64
-	deleteScope   bool
-	avatarAccount int64
-	avatarPeer    int64
-	avatarType    string
-	avatarCalls   int
-	validateCalls int
-	inspectCalls  int
-	resetID       int64
+	chats          telegramchat.ChatPage
+	messages       telegramchat.MessagePage
+	conversation   telegramchat.CachedConversation
+	conversationOK bool
+	avatar         telegramchat.Avatar
+	chatsErr       error
+	messagesErr    error
+	avatarErr      error
+	media          telegramchat.MediaPreview
+	mediaErr       error
+	mediaMessage   int
+	validateErr    error
+	inspectErr     error
+	profile        telegramchat.Profile
+	deleteErr      error
+	sessionID      int64
+	deleteScope    bool
+	deleteCalled   bool
+	avatarAccount  int64
+	mediaAccount   int64
+	avatarPeer     int64
+	avatarType     string
+	avatarCalls    int
+	validateCalls  int
+	inspectCalls   int
+	resetID        int64
 }
 
 type fakeOrderedTelegramChatService struct {
@@ -561,6 +568,14 @@ func (s *fakeTelegramChatService) Messages(
 	return s.messages, s.messagesErr
 }
 
+func (s *fakeTelegramChatService) CachedConversation(
+	_ int64,
+	_ string,
+	_ int64,
+) (telegramchat.CachedConversation, bool) {
+	return s.conversation, s.conversationOK
+}
+
 func (s *fakeTelegramChatService) SearchChats(
 	_ context.Context,
 	_ int64,
@@ -600,6 +615,18 @@ func (s *fakeTelegramChatService) Avatar(
 	return s.avatar, s.avatarErr
 }
 
+func (s *fakeTelegramChatService) MediaPreview(
+	_ context.Context,
+	accountID int64,
+	_ string,
+	_ int64,
+	messageID int,
+) (telegramchat.MediaPreview, error) {
+	s.mediaAccount = accountID
+	s.mediaMessage = messageID
+	return s.media, s.mediaErr
+}
+
 func (s *fakeTelegramChatService) DeleteMessages(
 	_ context.Context,
 	_ int64,
@@ -609,6 +636,7 @@ func (s *fakeTelegramChatService) DeleteMessages(
 	revoke bool,
 ) error {
 	s.deleteScope = revoke
+	s.deleteCalled = true
 	return s.messagesErr
 }
 
@@ -2006,8 +2034,354 @@ func TestCurrentAccountAvatarUsesDedicatedRoute(t *testing.T) {
 			chats.avatarAccount, chats.avatarType, chats.avatarPeer)
 	}
 	if recorder.Header().Get("Content-Type") != "image/png" ||
+		recorder.Header().Get("X-Content-Type-Options") != "nosniff" ||
 		!bytes.Equal(recorder.Body.Bytes(), chats.avatar.Data) {
 		t.Fatalf("avatar response = %q, %x", recorder.Header().Get("Content-Type"), recorder.Body.Bytes())
+	}
+}
+
+func TestChatAvatarResponsesUseNosniff(t *testing.T) {
+	verifiedAt := time.Now().UTC()
+	accounts := &fakeAccountService{
+		created: account.Account{
+			ID:             42,
+			Status:         account.StatusOnline,
+			LastVerifiedAt: &verifiedAt,
+		},
+	}
+	chats := &fakeTelegramChatService{
+		avatar: telegramchat.Avatar{
+			Data:        []byte("\x89PNG\r\n\x1a\n"),
+			ContentType: "image/png",
+		},
+	}
+	handler := newTestHandlerWithDependencies(
+		accounts,
+		&fakeTelegramAuthService{},
+		chats,
+		nil,
+	)
+	for _, path := range []string{
+		"/api/v1/accounts/42/avatar",
+		"/api/v1/accounts/42/chats/user/99/avatar",
+	} {
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		if recorder.Code != http.StatusOK ||
+			recorder.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("%s response = %d, %q; want nosniff",
+				path,
+				recorder.Code,
+				recorder.Header().Get("X-Content-Type-Options"),
+			)
+		}
+	}
+}
+
+func TestChatMediaPreviewUsesAccountScopeAndSafetyHeaders(t *testing.T) {
+	verifiedAt := time.Now().UTC()
+	accounts := &fakeAccountService{
+		created: account.Account{
+			ID:             42,
+			Status:         account.StatusOnline,
+			LastVerifiedAt: &verifiedAt,
+		},
+	}
+	chats := &fakeTelegramChatService{
+		media: telegramchat.MediaPreview{
+			Data:        []byte("\x89PNG\r\n\x1a\n"),
+			ContentType: "image/png",
+		},
+	}
+	handler := newTestHandlerWithDependencies(
+		accounts,
+		&fakeTelegramAuthService{},
+		chats,
+		nil,
+	)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/accounts/42/chats/user/99/messages/7/media",
+		nil,
+	))
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", recorder.Code, recorder.Body.String())
+	}
+	if chats.mediaAccount != 42 || chats.mediaMessage != 7 {
+		t.Fatalf("media request = account %d, message %d; want 42, 7",
+			chats.mediaAccount, chats.mediaMessage)
+	}
+	if recorder.Header().Get("Content-Type") != "image/png" ||
+		recorder.Header().Get("X-Content-Type-Options") != "nosniff" ||
+		!bytes.Equal(recorder.Body.Bytes(), chats.media.Data) {
+		t.Fatalf("media response = %q, %q, %x",
+			recorder.Header().Get("Content-Type"),
+			recorder.Header().Get("X-Content-Type-Options"),
+			recorder.Body.Bytes(),
+		)
+	}
+}
+
+func TestCachedChatMessagesUseAccountScopeWithoutTelegramRead(t *testing.T) {
+	verifiedAt := time.Now().UTC()
+	accounts := &fakeAccountService{
+		created: account.Account{
+			ID:             42,
+			Status:         account.StatusOnline,
+			LastVerifiedAt: &verifiedAt,
+		},
+	}
+	chats := &fakeTelegramChatService{
+		conversation: telegramchat.CachedConversation{
+			Items: []telegramchat.Message{{
+				ID:        7,
+				Sender:    "Alice",
+				Text:      "cached message",
+				Direction: "incoming",
+			}},
+			NextBeforeID: 6,
+			UpdatedAt:    verifiedAt,
+		},
+		conversationOK: true,
+	}
+	handler := newTestHandlerWithDependencies(
+		accounts,
+		&fakeTelegramAuthService{},
+		chats,
+		nil,
+	)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/accounts/42/chats/user/99/messages/cache",
+		nil,
+	))
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", recorder.Code, recorder.Body.String())
+	}
+	var cached telegramchat.CachedConversation
+	if err := json.NewDecoder(recorder.Body).Decode(&cached); err != nil {
+		t.Fatalf("decode cached conversation: %v", err)
+	}
+	if len(cached.Items) != 1 || cached.Items[0].Text != "cached message" ||
+		cached.NextBeforeID != 6 {
+		t.Fatalf("cached conversation = %+v", cached)
+	}
+}
+
+func TestCachedChatMessagesFilterLocalDeletionState(t *testing.T) {
+	ctx := context.Background()
+	operationsService, err := operations.Open(
+		ctx,
+		filepath.Join(t.TempDir(), "cached-message-deletion.db"),
+	)
+	if err != nil {
+		t.Fatalf("operations.Open() error = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := operationsService.Close(); err != nil {
+			t.Fatalf("operations.Close() error = %v", err)
+		}
+	})
+	now := time.Now().UTC()
+	if _, err := operationsService.RecordDeletion(
+		ctx,
+		42,
+		"user",
+		99,
+		[]int{8},
+		"tester",
+	); err != nil {
+		t.Fatalf("RecordDeletion() error = %v", err)
+	}
+	verifiedAt := now
+	accounts := &fakeAccountService{
+		created: account.Account{
+			ID:             42,
+			Status:         account.StatusOnline,
+			LastVerifiedAt: &verifiedAt,
+		},
+	}
+	chats := &fakeTelegramChatService{
+		conversation: telegramchat.CachedConversation{
+			Items: []telegramchat.Message{
+				{ID: 7, Sender: "Alice", Text: "visible", Direction: "incoming"},
+				{ID: 8, Sender: "Alice", Text: "locally deleted", Direction: "incoming"},
+			},
+			NextBeforeID: 6,
+			UpdatedAt:    now,
+		},
+		conversationOK: true,
+	}
+	handler := newTestHandlerWithOperations(accounts, chats, operationsService)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/accounts/42/chats/user/99/messages/cache",
+		nil,
+	))
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", recorder.Code, recorder.Body.String())
+	}
+	var cached telegramchat.CachedConversation
+	if err := json.NewDecoder(recorder.Body).Decode(&cached); err != nil {
+		t.Fatalf("decode cached conversation: %v", err)
+	}
+	if len(cached.Items) != 1 || cached.Items[0].ID != 7 ||
+		cached.Items[0].Text != "visible" {
+		t.Fatalf("visible cached messages = %+v", cached.Items)
+	}
+}
+
+func TestCachedChatMessagesReturnNotFoundUntilConversationIsRead(t *testing.T) {
+	verifiedAt := time.Now().UTC()
+	accounts := &fakeAccountService{
+		created: account.Account{
+			ID:             42,
+			Status:         account.StatusOnline,
+			LastVerifiedAt: &verifiedAt,
+		},
+	}
+	handler := newTestHandlerWithDependencies(
+		accounts,
+		&fakeTelegramAuthService{},
+		&fakeTelegramChatService{},
+		nil,
+	)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/accounts/42/chats/user/99/messages/cache",
+		nil,
+	))
+
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404; body: %s", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), `"code":"chat_cache_not_found"`) {
+		t.Fatalf("body = %s, want chat_cache_not_found", recorder.Body.String())
+	}
+}
+
+func TestCachedChatMessagesRejectUnauthenticatedRequests(t *testing.T) {
+	manager, err := auth.NewTestManager("cache-permission", "strong-password-123")
+	if err != nil {
+		t.Fatalf("NewTestManager() error = %v", err)
+	}
+	verifiedAt := time.Now().UTC()
+	webHandler, err := web.New()
+	if err != nil {
+		t.Fatalf("web.New() error = %v", err)
+	}
+	handler := New(
+		&fakeAccountService{
+			created: account.Account{
+				ID:             42,
+				Status:         account.StatusOnline,
+				LastVerifiedAt: &verifiedAt,
+			},
+		},
+		&fakeTelegramAuthService{},
+		&fakeTelegramChatService{},
+		nil,
+		manager,
+		webHandler.Handler(),
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		nil,
+		nil,
+		nil,
+	).Handler()
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/accounts/42/chats/user/99/messages/cache",
+		nil,
+	)
+	request.Pattern = "/api/v1/accounts/{id}/chats/{peerType}/{peerID}/messages/cache"
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401; body: %s", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), `"code":"authentication_required"`) {
+		t.Fatalf("body = %s, want authentication_required", recorder.Body.String())
+	}
+}
+
+func TestCachedChatMessagesEnforceChatReadPermission(t *testing.T) {
+	manager, err := auth.NewTestManager("cache-role", "strong-password-123")
+	if err != nil {
+		t.Fatalf("NewTestManager() error = %v", err)
+	}
+	if _, err := manager.CreateUser("viewer", "strong-password-456", auth.RoleViewer); err != nil {
+		t.Fatalf("CreateUser(viewer) error = %v", err)
+	}
+	viewerToken, viewer, err := manager.CreateUserSession("viewer", auth.RoleViewer)
+	if err != nil {
+		t.Fatalf("CreateUserSession(viewer) error = %v", err)
+	}
+	webHandler, err := web.New()
+	if err != nil {
+		t.Fatalf("web.New() error = %v", err)
+	}
+	verifiedAt := time.Now().UTC()
+	handler := authenticatedTestHandler{
+		next: New(
+			&fakeAccountService{
+				created: account.Account{
+					ID:             42,
+					Status:         account.StatusOnline,
+					LastVerifiedAt: &verifiedAt,
+				},
+			},
+			&fakeTelegramAuthService{},
+			&fakeTelegramChatService{
+				conversation: telegramchat.CachedConversation{
+					Items: []telegramchat.Message{{
+						ID:        7,
+						Direction: "incoming",
+					}},
+				},
+				conversationOK: true,
+			},
+			nil,
+			manager,
+			webHandler.Handler(),
+			slog.New(slog.NewTextHandler(io.Discard, nil)),
+			nil,
+			nil,
+			nil,
+		).Handler(),
+		token: viewerToken,
+		csrf:  viewer.CSRF,
+	}
+	allowed := httptest.NewRecorder()
+	handler.ServeHTTP(allowed, httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/accounts/42/chats/user/99/messages/cache",
+		nil,
+	))
+	if allowed.Code != http.StatusOK {
+		t.Fatalf("viewer cache read status = %d; body: %s",
+			allowed.Code, allowed.Body.String())
+	}
+
+	disabled := true
+	if _, err := manager.UpdateUser("viewer", auth.UserUpdate{Disabled: &disabled}); err != nil {
+		t.Fatalf("disable viewer: %v", err)
+	}
+	rejected := httptest.NewRecorder()
+	handler.ServeHTTP(rejected, httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/accounts/42/chats/user/99/messages/cache",
+		nil,
+	))
+	if rejected.Code != http.StatusUnauthorized {
+		t.Fatalf("disabled cache read status = %d, want 401; body: %s",
+			rejected.Code, rejected.Body.String())
 	}
 }
 
@@ -3432,6 +3806,161 @@ func TestDeleteChatMessagesRejectsUnknownScope(t *testing.T) {
 	}
 }
 
+func TestDeleteChatMessagesRejectsChannelEveryoneScope(t *testing.T) {
+	accounts := &fakeAccountService{
+		created: account.Account{ID: 42, Status: account.StatusOnline},
+	}
+	chats := &fakeTelegramChatService{}
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/accounts/42/chats/channel/99/messages/delete",
+		strings.NewReader(`{"message_ids":[1],"scope":"all"}`),
+	)
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+
+	newTestHandlerWithDependencies(accounts, &fakeTelegramAuthService{}, chats, nil).
+		ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422; body: %s", recorder.Code, recorder.Body.String())
+	}
+	if chats.deleteCalled {
+		t.Fatal("channel everyone deletion reached Telegram service")
+	}
+}
+
+func TestDeleteChatMessagesRejectsChannelForMeScope(t *testing.T) {
+	accounts := &fakeAccountService{
+		created: account.Account{ID: 42, Status: account.StatusOnline},
+	}
+	chats := &fakeTelegramChatService{}
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/accounts/42/chats/channel/99/messages/delete",
+		strings.NewReader(`{"message_ids":[1],"scope":"me"}`),
+	)
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+
+	newTestHandlerWithDependencies(accounts, &fakeTelegramAuthService{}, chats, nil).
+		ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422; body: %s", recorder.Code, recorder.Body.String())
+	}
+	if chats.deleteCalled {
+		t.Fatal("channel for-me deletion reached Telegram service")
+	}
+}
+
+func TestDeleteChatMessagesReportsTelegramRejection(t *testing.T) {
+	accounts := &fakeAccountService{
+		created: account.Account{ID: 42, Status: account.StatusOnline},
+	}
+	chats := &fakeTelegramChatService{messagesErr: telegramchat.ErrDeleteRejected}
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/accounts/42/chats/user/99/messages/delete",
+		strings.NewReader(`{"message_ids":[7],"scope":"me"}`),
+	)
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+
+	newTestHandlerWithDependencies(accounts, &fakeTelegramAuthService{}, chats, nil).
+		ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409; body: %s", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), `"code":"message_delete_rejected"`) {
+		t.Fatalf("body = %s, want message_delete_rejected", recorder.Body.String())
+	}
+}
+
+func TestDeleteChatMessagesReportsForbiddenMessages(t *testing.T) {
+	accounts := &fakeAccountService{
+		created: account.Account{ID: 42, Status: account.StatusOnline},
+	}
+	chats := &fakeTelegramChatService{messagesErr: telegramchat.ErrDeleteForbidden}
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/accounts/42/chats/user/99/messages/delete",
+		strings.NewReader(`{"message_ids":[7],"scope":"me"}`),
+	)
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+
+	newTestHandlerWithDependencies(accounts, &fakeTelegramAuthService{}, chats, nil).
+		ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409; body: %s", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), `"code":"message_delete_forbidden"`) {
+		t.Fatalf("body = %s, want message_delete_forbidden", recorder.Body.String())
+	}
+}
+
+func TestDeleteChatMessagesDistinguishesTelegramFailures(t *testing.T) {
+	tests := []struct {
+		name     string
+		err      error
+		status   int
+		code     string
+		retryAft bool
+	}{
+		{
+			name:   "timeout",
+			err:    fmt.Errorf("%w: Telegram timeout", telegramchat.ErrTimeout),
+			status: http.StatusGatewayTimeout,
+			code:   "telegram_timeout",
+		},
+		{
+			name:   "service failure",
+			err:    fmt.Errorf("%w: unexpected response", telegramchat.ErrDeleteFailed),
+			status: http.StatusBadGateway,
+			code:   "message_delete_failed",
+		},
+		{
+			name:     "rate limited",
+			err:      &telegramchat.FloodWaitError{Wait: 17 * time.Second},
+			status:   http.StatusTooManyRequests,
+			code:     "telegram_flood_wait",
+			retryAft: true,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			accounts := &fakeAccountService{
+				created: account.Account{ID: 42, Status: account.StatusOnline},
+			}
+			chats := &fakeTelegramChatService{messagesErr: test.err}
+			request := httptest.NewRequest(
+				http.MethodPost,
+				"/api/v1/accounts/42/chats/user/99/messages/delete",
+				strings.NewReader(`{"message_ids":[7],"scope":"me"}`),
+			)
+			request.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+
+			newTestHandlerWithDependencies(accounts, &fakeTelegramAuthService{}, chats, nil).
+				ServeHTTP(recorder, request)
+
+			if recorder.Code != test.status {
+				t.Fatalf("status = %d, want %d; body: %s",
+					recorder.Code, test.status, recorder.Body.String())
+			}
+			if !strings.Contains(recorder.Body.String(), `"code":"`+test.code+`"`) {
+				t.Fatalf("body = %s, want %s", recorder.Body.String(), test.code)
+			}
+			if got := recorder.Header().Get("Retry-After"); (got != "") != test.retryAft {
+				t.Fatalf("Retry-After = %q, want header present %t", got, test.retryAft)
+			}
+		})
+	}
+}
+
 func TestDeleteChatMessagesRecordsEvidenceAndTombstone(t *testing.T) {
 	ctx := context.Background()
 	operationsService, err := operations.Open(
@@ -3496,6 +4025,160 @@ func TestDeleteChatMessagesRecordsEvidenceAndTombstone(t *testing.T) {
 	}
 }
 
+func TestListChatMessagesFiltersLocalDeletionAfterTelegramRefresh(t *testing.T) {
+	ctx := context.Background()
+	operationsService, err := operations.Open(
+		ctx,
+		filepath.Join(t.TempDir(), "message-list-deleted.db"),
+	)
+	if err != nil {
+		t.Fatalf("operations.Open() error = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := operationsService.Close(); err != nil {
+			t.Errorf("operations.Close() error = %v", err)
+		}
+	})
+	now := time.Now().UTC()
+	if _, _, err := operationsService.IngestMessages(ctx, []operations.MessageRecord{
+		{
+			AccountID: 42,
+			PeerType:  "user",
+			PeerID:    99,
+			PeerTitle: "Alice",
+			MessageID: 7,
+			Sender:    "Alice",
+			Text:      "hidden locally",
+			SentAt:    now.Add(-time.Minute),
+		},
+		{
+			AccountID: 42,
+			PeerType:  "user",
+			PeerID:    99,
+			PeerTitle: "Alice",
+			MessageID: 8,
+			Sender:    "Alice",
+			Text:      "visible",
+			SentAt:    now,
+		},
+	}); err != nil {
+		t.Fatalf("seed messages: %v", err)
+	}
+	if _, err := operationsService.RecordDeletion(
+		ctx, 42, "user", 99, []int{7}, "test",
+	); err != nil {
+		t.Fatalf("RecordDeletion() error = %v", err)
+	}
+
+	accounts := &fakeAccountService{
+		created: account.Account{ID: 42, Status: account.StatusOnline},
+	}
+	chats := &fakeTelegramChatService{
+		messages: telegramchat.MessagePage{
+			Items: []telegramchat.Message{
+				{ID: 8, Sender: "Alice", Text: "visible", SentAt: now},
+				{
+					ID:     7,
+					Sender: "Alice",
+					Text:   "hidden locally",
+					SentAt: now.Add(-time.Minute),
+				},
+			},
+			Total:        2,
+			Limit:        50,
+			NextBeforeID: 7,
+		},
+	}
+	recorder := httptest.NewRecorder()
+	newTestHandlerWithOperations(accounts, chats, operationsService).
+		ServeHTTP(recorder, httptest.NewRequest(
+			http.MethodGet,
+			"/api/v1/accounts/42/chats/user/99/messages",
+			nil,
+		))
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s",
+			recorder.Code, recorder.Body.String())
+	}
+	var page telegramchat.MessagePage
+	if err := json.NewDecoder(recorder.Body).Decode(&page); err != nil {
+		t.Fatalf("decode message page: %v", err)
+	}
+	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != 8 {
+		t.Fatalf("message page = %+v, want visible message 8 and filtered total 1", page)
+	}
+	if page.NextBeforeID != 7 {
+		t.Fatalf("next before ID = %d, want original Telegram boundary 7",
+			page.NextBeforeID)
+	}
+
+	events, err := operationsService.ListEvidenceEvents(
+		ctx, 42, "user", 99, 7, 10,
+	)
+	if err != nil {
+		t.Fatalf("ListEvidenceEvents() error = %v", err)
+	}
+	if len(events) != 2 || events[0].EventType != "delete" {
+		t.Fatalf("deletion evidence = %+v", events)
+	}
+	searchPage, err := operationsService.SearchMessages(
+		ctx,
+		operations.MessageQuery{Query: "hidden locally", Limit: 10},
+	)
+	if err != nil {
+		t.Fatalf("SearchMessages() error = %v", err)
+	}
+	if searchPage.Total != 0 {
+		t.Fatalf("locally deleted message remained searchable: %+v", searchPage)
+	}
+}
+
+func TestListChatMessagesFailsClosedWhenDeleteStateIsUnavailable(t *testing.T) {
+	ctx := context.Background()
+	operationsService, err := operations.Open(
+		ctx,
+		filepath.Join(t.TempDir(), "message-list-deleted-unavailable.db"),
+	)
+	if err != nil {
+		t.Fatalf("operations.Open() error = %v", err)
+	}
+	if err := operationsService.Close(); err != nil {
+		t.Fatalf("operations.Close() error = %v", err)
+	}
+	accounts := &fakeAccountService{
+		created: account.Account{ID: 42, Status: account.StatusOnline},
+	}
+	chats := &fakeTelegramChatService{
+		messages: telegramchat.MessagePage{
+			Items: []telegramchat.Message{{
+				ID:     7,
+				Sender: "Alice",
+				Text:   "must not be shown",
+				SentAt: time.Now().UTC(),
+			}},
+			Total: 1,
+			Limit: 50,
+		},
+	}
+	recorder := httptest.NewRecorder()
+	newTestHandlerWithOperations(accounts, chats, operationsService).
+		ServeHTTP(recorder, httptest.NewRequest(
+			http.MethodGet,
+			"/api/v1/accounts/42/chats/user/99/messages",
+			nil,
+		))
+
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503; body: %s",
+			recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), `"code":"message_delete_state_unavailable"`) {
+		t.Fatalf("body = %s, want message_delete_state_unavailable",
+			recorder.Body.String())
+	}
+}
+
 func TestDeleteChatMessagesReportsEvidenceFailure(t *testing.T) {
 	ctx := context.Background()
 	operationsService, err := operations.Open(
@@ -3521,8 +4204,8 @@ func TestDeleteChatMessagesReportsEvidenceFailure(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	newTestHandlerWithOperations(accounts, chats, operationsService).
 		ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want 500; body: %s", recorder.Code, recorder.Body.String())
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", recorder.Code, recorder.Body.String())
 	}
 	if !strings.Contains(recorder.Body.String(), "deletion_evidence_failed") {
 		t.Fatalf("body = %s, want evidence failure code", recorder.Body.String())

@@ -345,6 +345,11 @@
     } catch {
       // The login page remains the safe destination when the session expired.
     } finally {
+      try {
+        window.sessionStorage.clear();
+      } catch {
+        // Ignore browsers that disable session storage.
+      }
       window.location.replace("/login");
     }
   });
@@ -354,7 +359,38 @@
       userDropdown.hidden = true;
       userTrigger?.setAttribute("aria-expanded", "false");
     }
+    if (!event.target.closest(".account-action-more")) {
+      closeAccountActionMenu();
+    }
   });
+
+  let openAccountActionMenu = null;
+  const restoreAccountActionFocus = (trigger) => {
+    if (!trigger?.isConnected) {
+      return;
+    }
+    trigger.scrollIntoView({block: "nearest"});
+    trigger.focus({preventScroll: true});
+  };
+  const closeAccountActionMenu = (restoreFocus = false) => {
+    if (!openAccountActionMenu) {
+      return;
+    }
+    const {trigger, menu} = openAccountActionMenu;
+    trigger.parentElement?.append(menu);
+    menu.hidden = true;
+    menu.style.left = "";
+    menu.style.top = "";
+    menu.style.bottom = "";
+    menu.classList.remove("is-above");
+    trigger.setAttribute("aria-expanded", "false");
+    openAccountActionMenu = null;
+    if (restoreFocus) {
+      restoreAccountActionFocus(trigger);
+    }
+  };
+  window.addEventListener("resize", () => closeAccountActionMenu(true));
+  document.addEventListener("scroll", () => closeAccountActionMenu(true), true);
 
   const panels = [...document.querySelectorAll(".overlay-panel")];
   const closePanels = () => {
@@ -392,8 +428,23 @@
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
+      closeAccountActionMenu(true);
       closePanels();
       closeMobileSidebar();
+    }
+    if (event.key === "Tab" && openAccountActionMenu) {
+      const {trigger, menu} = openAccountActionMenu;
+      const active = document.activeElement;
+      const items = [...menu.querySelectorAll("[role='menuitem']")];
+      const first = items[0];
+      const last = items[items.length - 1];
+      const leavingMenu = event.shiftKey
+        ? active === first || !menu.contains(active)
+        : active === last || !menu.contains(active);
+      if (leavingMenu) {
+        event.preventDefault();
+        closeAccountActionMenu(true);
+      }
     }
   });
 
@@ -645,10 +696,10 @@
     showAccountToast(successMessage);
   };
 
-  const copyValue = (value, label) => {
+  const copyValue = (value, label, kind = "") => {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "copy-value";
+    button.className = kind ? `copy-value is-${kind}` : "copy-value";
     button.title = `复制${label}`;
     button.setAttribute("aria-label", `复制${label}：${value}`);
     const text = document.createElement("span");
@@ -659,6 +710,26 @@
     button.append(text, icon);
     button.addEventListener("click", () => copyText(value, `${label}已复制`));
     return button;
+  };
+
+  const setAccountRowFeedback = (accountID, message, kind = "") => {
+    document.querySelectorAll(`[data-account-feedback="${accountID}"]`).forEach((node) => {
+      node.textContent = message;
+      node.hidden = !message;
+      node.className = [
+        "account-row-feedback",
+        kind ? `is-${kind}` : "",
+      ].filter(Boolean).join(" ");
+    });
+  };
+
+  const accountRowFeedback = (accountID, initialMessage = "") => {
+    const feedback = element("span", "account-row-feedback", initialMessage);
+    feedback.dataset.accountFeedback = String(accountID);
+    feedback.setAttribute("role", "status");
+    feedback.setAttribute("aria-live", "polite");
+    feedback.hidden = !initialMessage;
+    return feedback;
   };
 
   const formatAccountDate = (value) => {
@@ -1029,9 +1100,11 @@
     return identity;
   };
 
+  let accountActionMenuSequence = 0;
   const createAccountActions = (account) => {
     const actionGroup = document.createElement("div");
-    actionGroup.className = "account-actions";
+    actionGroup.className = "account-actions is-compact";
+    actionGroup.dataset.accountID = String(account.id);
     const status = accountStatus(account);
     if (isDeletedAccount(account)) {
       if (account.purge_state === "scheduled") {
@@ -1048,62 +1121,147 @@
     }
     const webAction = document.createElement("a");
     webAction.className = status.key === "online"
-      ? "button button-primary button-compact"
+      ? "button button-secondary button-compact account-action-primary"
       : "button button-secondary button-compact";
     webAction.href = `/accounts/${encodeURIComponent(account.id)}/web`;
     webAction.target = "_blank";
     webAction.rel = "noopener";
     webAction.textContent = status.key === "online" ? "打开 Web" : "查看 Web";
-    const refreshAction = document.createElement("button");
-    refreshAction.className = "button button-secondary button-compact";
-    refreshAction.type = "button";
-    const refreshIcon = document.createElement("span");
-    refreshIcon.className = "icon icon-refresh-cw";
-    refreshIcon.setAttribute("aria-hidden", "true");
-    const refreshLabel = document.createElement("span");
-    refreshLabel.textContent = "校验状态";
-    refreshAction.append(refreshIcon, refreshLabel);
-    refreshAction.addEventListener("click", () => refreshSingleAccount(account, refreshAction));
+    const more = document.createElement("div");
+    more.className = "account-action-more";
+    const menuID = `account-actions-${account.id}-${++accountActionMenuSequence}`;
+    const trigger = document.createElement("button");
+    trigger.className = "button button-secondary button-compact account-action-more-trigger";
+    trigger.type = "button";
+    trigger.setAttribute("aria-label", "更多账号操作");
+    trigger.setAttribute("aria-haspopup", "menu");
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.setAttribute("aria-controls", menuID);
+    trigger.append(
+      element("span", "", "更多"),
+      element("span", "icon icon-chevron-down"),
+    );
 
-    const relogin = document.createElement("button");
-    relogin.className = ["error", "stale"].includes(status.key)
-      ? "button button-primary button-compact"
-      : "button button-secondary button-compact";
-    relogin.type = "button";
-    relogin.textContent = "重新登录";
-    relogin.addEventListener("click", () => openLoginDialog(account));
+    const menu = document.createElement("div");
+    menu.className = "account-action-menu";
+    menu.id = menuID;
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", "更多账号操作");
+    menu.hidden = true;
 
-    const profileAction = document.createElement("button");
-    profileAction.className = "button button-secondary button-compact";
-    profileAction.type = "button";
-    profileAction.textContent = "资料";
-    profileAction.addEventListener("click", () => openProfileDialog(account));
-    const deleteAction = document.createElement("button");
-    deleteAction.className = "button button-danger-ghost button-compact";
-    deleteAction.type = "button";
-    deleteAction.textContent = "删除";
-    deleteAction.addEventListener("click", () => openDeleteDialog(account));
-    const proxyAction = document.createElement("button");
-    proxyAction.className = "button button-secondary button-compact";
-    proxyAction.type = "button";
-    proxyAction.textContent = account.proxy?.enabled ? "代理设置" : "配置代理";
-    proxyAction.addEventListener("click", () => openProxyDialog(account));
-    if (["error", "stale"].includes(status.key)) {
-      actionGroup.append(webAction, relogin, refreshAction, profileAction, proxyAction, deleteAction);
+    const appendMenuAction = (label, className, onClick, icon) => {
+      const button = document.createElement("button");
+      button.className = className;
+      button.type = "button";
+      button.setAttribute("role", "menuitem");
+      button.append(element("span", `icon icon-${icon}`), element("span", "", label));
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        closeAccountActionMenu(true);
+        onClick();
+      });
+      menu.append(button);
+    };
+    if (status.key === "error") {
+      appendMenuAction("重新登录", "", () => openLoginDialog(account), "key-round");
     } else {
-      actionGroup.append(webAction, refreshAction, relogin, profileAction, proxyAction, deleteAction);
+      appendMenuAction(
+        "校验状态",
+        "",
+        () => refreshSingleAccount(account),
+        "refresh-cw",
+      );
+      appendMenuAction("重新登录", "", () => openLoginDialog(account), "key-round");
     }
+    appendMenuAction("账号资料", "", () => openProfileDialog(account), "user-round");
+    appendMenuAction(
+      account.proxy?.enabled ? "代理设置" : "配置代理",
+      "",
+      () => openProxyDialog(account),
+      "shield-check",
+    );
+    appendMenuAction("删除账号", "is-danger", () => openDeleteDialog(account), "trash");
+
+    trigger.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const shouldOpen = menu.hidden;
+      closeAccountActionMenu();
+      if (!shouldOpen) {
+        return;
+      }
+      document.body.append(menu);
+      menu.hidden = false;
+      const menuHeight = menu.getBoundingClientRect().height;
+      const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
+      const viewportWidth = window.innerWidth || document.documentElement.clientWidth;
+      const triggerRect = trigger.getBoundingClientRect();
+      const openAbove =
+        menuHeight + 12 > viewportHeight - triggerRect.bottom &&
+        triggerRect.top > menuHeight + 12;
+      const menuWidth = menu.getBoundingClientRect().width;
+      menu.classList.toggle("is-above", openAbove);
+      menu.style.left = `${Math.max(8, Math.min(
+        triggerRect.right - menuWidth,
+        viewportWidth - menuWidth - 8,
+      ))}px`;
+      menu.style.top = openAbove
+        ? "auto"
+        : `${Math.min(triggerRect.bottom + 5, viewportHeight - menuHeight - 8)}px`;
+      menu.style.bottom = openAbove
+        ? `${viewportHeight - triggerRect.top + 5}px`
+        : "auto";
+      const menuRect = menu.getBoundingClientRect();
+      if (menuRect.left < 8) {
+        menu.style.left = "8px";
+      }
+      if (menuRect.bottom > viewportHeight - 8) {
+        menu.style.top = "auto";
+        menu.style.bottom = "8px";
+        menu.classList.add("is-above");
+      }
+      trigger.setAttribute("aria-expanded", "true");
+      openAccountActionMenu = {trigger, menu};
+      menu.querySelector("[role='menuitem']")?.focus();
+    });
+    menu.addEventListener("click", (event) => event.stopPropagation());
+    menu.addEventListener("keydown", (event) => {
+      const items = [...menu.querySelectorAll("[role='menuitem']")];
+      const index = items.indexOf(document.activeElement);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeAccountActionMenu(true);
+        return;
+      }
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        return;
+      }
+      event.preventDefault();
+      let nextIndex = 0;
+      if (event.key === "End") {
+        nextIndex = items.length - 1;
+      } else if (event.key === "ArrowDown") {
+        nextIndex = (index + 1) % items.length;
+      } else if (event.key === "ArrowUp") {
+        nextIndex = index <= 0 ? items.length - 1 : index - 1;
+      }
+      items[nextIndex]?.focus();
+    });
+
+    more.append(trigger, menu);
+    // Keep the row to two actions; validation and account management live in
+    // the menu so the operation column stays readable at every table width.
+    actionGroup.append(webAction, more);
     return actionGroup;
   };
 
   const createAccountRowActions = (account) => {
-    const wrapper = document.createElement("div");
-    wrapper.className = "account-row-actions";
-    const updated = document.createElement("span");
-    updated.className = "account-row-updated";
-    updated.textContent = `最近校验 ${formatAccountDate(account.last_verified_at || account.updated_at)}`;
-    wrapper.append(updated, createAccountActions(account));
-    return wrapper;
+    return createAccountActions(account);
+  };
+
+  const createAccountActionStack = (account) => {
+    const stack = element("div", "account-actions-stack");
+    stack.append(createAccountRowActions(account), accountRowFeedback(account.id));
+    return stack;
   };
 
   const createAccountMobileCard = (account) => {
@@ -1135,10 +1293,10 @@
       wrapper.append(term, description);
       details.append(wrapper);
     };
-    addDetail("手机号", copyValue(formatPhone(account.phone_number), "手机号"));
+    addDetail("手机号", copyValue(formatPhone(account.phone_number), "手机号", "phone"));
     addDetail(
       "用户名",
-      account.username ? copyValue(`@${account.username}`, "用户名") : "未设置",
+      account.username ? copyValue(`@${account.username}`, "用户名", "username") : "未设置",
     );
     addDetail("最近更新", formatAccountDate(account.updated_at));
     addDetail(
@@ -1147,7 +1305,7 @@
     );
     addDetail("代理", proxyLabelFor(account));
 
-    card.append(header, details, createAccountActions(account));
+    card.append(header, details, createAccountActionStack(account));
     return card;
   };
 
@@ -1252,6 +1410,7 @@
     if (!accountBody || !accountsMobile) {
       return;
     }
+    closeAccountActionMenu();
     accountBody.replaceChildren();
     accountsMobile.replaceChildren();
     const activeAccounts = allAccounts.filter((item) => !isDeletedAccount(item));
@@ -1292,9 +1451,9 @@
       row.dataset.accountId = String(account.id);
 
       const identity = createAccountIdentity(account);
-      const phone = copyValue(formatPhone(account.phone_number), "手机号");
+      const phone = copyValue(formatPhone(account.phone_number), "手机号", "phone");
       const username = account.username
-        ? copyValue(`@${account.username}`, "用户名")
+        ? copyValue(`@${account.username}`, "用户名", "username")
         : "未设置";
 
       const status = createStatus(account);
@@ -1311,7 +1470,7 @@
         tableCell(username),
         tableCell(proxy),
         tableCell(status),
-        tableCell(createAccountRowActions(account)),
+        tableCell(createAccountActionStack(account)),
       );
       accountBody.append(row);
       accountsMobile.append(createAccountMobileCard(account));
@@ -1597,12 +1756,12 @@
     });
   };
 
-  const refreshSingleAccount = async (account, button) => {
+  const refreshSingleAccount = async (account) => {
     if (!account?.id) {
       return;
     }
-    button?.setAttribute("disabled", "");
-    button?.setAttribute("aria-busy", "true");
+    const message = `正在校验 ${formatPhone(account.phone_number)}...`;
+    setAccountRowFeedback(account.id, message, "busy");
     showNotice(accountsError, "");
     try {
       const updated = await requestJSON(
@@ -1625,6 +1784,21 @@
       ));
       renderAccounts(filteredAccounts());
       const state = accountStatus(refreshed);
+      const feedback = refreshed.refresh_deferred
+        ? `校验未完成：${state.reason || "稍后重试"}`
+        : refreshed.refresh_skipped
+          ? `已跳过校验：${state.reason || "稍后重试"}`
+          : state.key === "error"
+            ? `校验失败：${state.label}${state.reason ? ` · ${state.reason}` : ""}`
+            : state.key === "stale"
+              ? "校验结果缺少最新校验时间，请重试"
+              : `最近校验完成：${state.label}`;
+      const feedbackKind = refreshed.refresh_deferred || refreshed.refresh_skipped
+        ? "busy"
+        : ["error", "stale"].includes(state.key)
+          ? "error"
+          : "";
+      setAccountRowFeedback(account.id, feedback, feedbackKind);
       showAccountToast(
         refreshed.refresh_deferred
           ? `账号校验未完成：${state.reason}`
@@ -1645,10 +1819,8 @@
         ));
         renderAccounts(filteredAccounts());
       }
+      setAccountRowFeedback(account.id, `校验失败：${error.message}`, "error");
       showNotice(accountsError, error.message, true);
-    } finally {
-      button?.removeAttribute("disabled");
-      button?.removeAttribute("aria-busy");
     }
   };
 
@@ -2930,9 +3102,8 @@
         const password = document.createElement("input");
         password.type = "password";
         password.autocomplete = "new-password";
-        password.minLength = 8;
         password.maxLength = 128;
-        password.placeholder = "8 位以上新密码";
+        password.placeholder = "输入新密码";
         password.hidden = true;
         password.dataset.authUserPasswordInput = "";
         const passwordSave = document.createElement("button");
@@ -2984,8 +3155,8 @@
           });
           passwordSave.addEventListener("click", async () => {
             const value = password.value;
-            if (value.length < password.minLength || value.length > password.maxLength) {
-              showNotice(authUsersNotice, "密码需为 8 到 128 个字符", true);
+            if (!value || value.length > password.maxLength) {
+              showNotice(authUsersNotice, "密码不能为空，且最多 128 个字符", true);
               return;
             }
             passwordSave.disabled = true;

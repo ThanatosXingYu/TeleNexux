@@ -2,6 +2,7 @@ package static
 
 import (
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -24,7 +25,9 @@ func TestTelegramClientScriptBehaviors(t *testing.T) {
 		`const needsVerification = verify || (`,
 		`.then(() => loadAccount(true))`,
 		`account.refresh_deferred`,
-		`state.messages = [...byID.values()]`,
+		`const mergeLatestMessageItems = (current, incoming) => {`,
+		`const retainedOlder = incoming.length === 0`,
+		`current.filter((message) => Number(message.id) < oldestIncomingID)`,
 		`root.dataset.mobileView = "chat"`,
 		`before_id`,
 		`setProfileOpen`,
@@ -64,8 +67,6 @@ func TestTelegramClientScriptBehaviors(t *testing.T) {
 		`elements.accountProfile?.addEventListener`,
 		`/profile`,
 		`formatPhone`,
-		`if (/^\+\d+\s+\d+$/.test(raw)) {`,
-		`return raw;`,
 		`avatarObserver`,
 		`createAvatarObserver(elements.chatList)`,
 		`createAvatarObserver(elements.messageScroll)`,
@@ -82,19 +83,126 @@ func TestTelegramClientScriptBehaviors(t *testing.T) {
 		`state.searchFallback = true`,
 		`已搜索最近会话和 Telegram 联系人`,
 		`最近一次真实校验已过期`,
+		`.slice(maxCachedChats)`,
+		`const messageCacheMaxAge = 30 * 60 * 1000`,
+		`const allMessages = mergeMessageItems([]`,
 		`tg-select-control`,
 		`scope}`,
+		`result?.warning`,
 		`error: "已掉线"`,
 		`textContent`,
+		`messageCache: emptyMessageCache()`,
+		`.slice(-maxCachedMessagesPerChat)`,
+		`const restoreServerConversation = async (chat) => {`,
+		`/messages/cache`,
+		`payload.items.slice().reverse()`,
+		`const normalizeMediaMetadata = (media) => {`,
+		`media: normalizeMediaMetadata(message.media)`,
+		`const mediaChanged = (previous, incoming) => {`,
+		`mediaChanged(previous, message)`,
+		`const cached = cachedMessagesFresh(state.messageCache.get(chatKey));`,
+		`selectChat(chat, {deferMessages: true});`,
+		`const restored = await restoreServerConversation(chat);`,
+		`loadMessages(restored ? "latest" : "initial"`,
+		`const cachedWindowNextBeforeID = (allMessages, retainedMessages, serverNextBeforeID) => {`,
+		`nextBeforeID: cachedWindowNextBeforeID(`,
+		`if (!accountAvailable()) {`,
+		`markAccountUnavailable(`,
+		`state.profileRequest += 1;`,
+		`if (!open) {`,
+		`state.profileRequest += 1;`,
+		`该账号当前不可用，请重新登录后再查看会话`,
+		`loadMessages("older")`,
+		`mediaPreviewURL(message, chat)`,
+		`media.mime_type`,
+		`"照片": "照片"`,
+		`name.textContent = media.file_name || media.type || mediaLabel(message.media_type) || "文件"`,
+		`const mediaThumbnailFallback = (message) => {`,
+		`figure.replaceWith(failedPreview);`,
+		`direction: String(message.direction || ""),`,
+		"return `account:${accountID}:chat:${peerKey}`;",
+		`meta.textContent = [`,
+		`formatPresence(profile.presence)`,
+		`const requestID = ++state.profileRequest;`,
+		`if (requestID !== state.profileRequest) {`,
+		"failProfile(target, `资料读取失败：${error.message}`);",
+		`mediaPreviewObserver.observe(image)`,
+		`mediaPreviewObserver.unobserve(image)`,
+		`activeMediaPreviews.forEach((image) => {`,
+		`loadedMediaPreviewURLs.set(previewSource || url, objectURL)`,
+		"if (loadedMediaPreviewURLs.has(previewURL)) {",
+		"image.src = loadedMediaPreviewURLs.get(previewURL);",
+		`URL.revokeObjectURL(objectURL)`,
+		`!contentType.startsWith("image/") || blob.size <= 0`,
+		`window.requestAnimationFrame(observeMountedMediaPreviews)`,
+		`image.dataset.mediaSrc = previewURL`,
+		`const previewSource = image.dataset.mediaSrc || image.currentSrc || image.src;`,
+		"if (accountVerified()) {\n          loadProfile({kind: \"chat\", chat: state.selectedChat});",
+		"const openMessageProfile = (message) => {\n    if (!accountVerified()) {",
+		"离线缓存中不读取最后上线状态",
+		"当前仅展示本地缓存；重新授权后才会读取 Telegram 资料。",
+		"当前仅展示本地缓存；重新授权后可查看账号资料",
+		`text.hidden = !text.textContent`,
 	} {
 		if !strings.Contains(script, behavior) {
 			t.Errorf("telegram_client.js missing behavior %q", behavior)
 		}
 	}
+	if strings.Contains(script, "loadedMediaPreviews") {
+		t.Error("media preview cache must use the object URL map as its only loaded-state source")
+	}
 
-	for _, forbidden := range []string{"innerHTML", "insertAdjacentHTML", "eval(", "document.write(", "localStorage"} {
+	for _, forbidden := range []string{
+		"innerHTML",
+		"insertAdjacentHTML",
+		"eval(",
+		"document.write(",
+		"localStorage",
+		"sessionStorage",
+	} {
 		if strings.Contains(script, forbidden) {
 			t.Errorf("telegram_client.js must not use %q", forbidden)
+		}
+	}
+	if !strings.Contains(script, "trimMessageCache(state.messageCache)") {
+		t.Error("telegram_client.js must keep the message cache bounded and account-scoped")
+	}
+	restoreCache := strings.Index(script, "const restoreServerConversation = async (chat) => {")
+	openChat := strings.Index(script, "const openChat = async (chat) => {")
+	loadPermissions := strings.Index(script, "loadPermissions()")
+	loadAccount := strings.Index(script, ".then(() => loadAccount(true))")
+	if restoreCache < 0 || openChat < 0 || loadPermissions < 0 || loadAccount < 0 ||
+		restoreCache > openChat || loadPermissions > loadAccount {
+		t.Fatal("server-backed chat cache and initialization order are invalid")
+	}
+}
+
+func TestTelegramClientDelegatesMessageDeletionToTelegram(t *testing.T) {
+	content, err := os.ReadFile("telegram_client.js")
+	if err != nil {
+		t.Fatalf("read telegram_client.js: %v", err)
+	}
+	script := string(content)
+	for _, behavior := range []string{
+		`deleteAction?.toggleAttribute("disabled", !canDelete)`,
+		`const canDelete = accountAvailable() && hasPermission("chat:operate")`,
+		`filter((message) => requested.has(Number(message.id)))`,
+		`error.code === "message_delete_forbidden"`,
+		`error.code === "message_delete_failed"`,
+		`Login Code 等服务消息不能删除；其他消息可能受保护或当前账号无权限`,
+		`Telegram 不支持仅删除频道消息的当前账号副本`,
+	} {
+		if !strings.Contains(script, behavior) {
+			t.Errorf("telegram_client.js missing deletion behavior %q", behavior)
+		}
+	}
+	for _, forbidden := range []string{
+		`!message.service &&`,
+		`Boolean(message.service)`,
+		`服务消息不能通过普通消息操作删除`,
+	} {
+		if strings.Contains(script, forbidden) {
+			t.Errorf("telegram_client.js must delegate message deletion to Telegram, found %q", forbidden)
 		}
 	}
 }
@@ -154,6 +262,297 @@ func TestTelegramClientVerifiesAccountBeforeChatRequests(t *testing.T) {
 	}
 }
 
+func TestTelegramClientLatestRefreshUsesNewestServerWindow(t *testing.T) {
+	content, err := os.ReadFile("telegram_client.js")
+	if err != nil {
+		t.Fatalf("read telegram_client.js: %v", err)
+	}
+	script := string(content)
+
+	bodyStart := strings.Index(script, "async function loadMessages(mode = \"latest\", notify = false, options = {}) {")
+	if bodyStart < 0 {
+		t.Fatal("loadMessages behavior is missing")
+	}
+	body := script[bodyStart:]
+	previousMessages := strings.Index(body, "const previousMessages = state.messages;")
+	merge := strings.Index(body, "? mergeLatestMessageItems(previousMessages, items)")
+	if previousMessages < 0 || merge < 0 || previousMessages > merge {
+		t.Fatal("latest refresh must merge the newest authoritative server window")
+	}
+
+	mergeStart := strings.Index(script, "const mergeLatestMessageItems = (current, incoming) => {")
+	if mergeStart < 0 {
+		t.Fatal("mergeLatestMessageItems behavior is missing")
+	}
+	mergeBody := script[mergeStart:]
+	retain := strings.Index(mergeBody, "const retainedOlder = current.filter(")
+	if retain >= 0 {
+		t.Fatal("latest responses must preserve history when the newest server window is empty")
+	}
+	emptyWindow := strings.Index(mergeBody, "const retainedOlder = incoming.length === 0")
+	retainOlder := strings.Index(
+		mergeBody,
+		"current.filter((message) => Number(message.id) < oldestIncomingID)",
+	)
+	mergeItems := strings.Index(mergeBody, "return mergeMessageItems(retainedOlder, incoming);")
+	if emptyWindow < 0 || retainOlder < 0 || mergeItems < 0 ||
+		emptyWindow > retainOlder || retainOlder > mergeItems {
+		t.Fatal("latest responses must discard messages inside the server window that were deleted by Telegram")
+	}
+}
+
+func TestTelegramClientMessageLoadingIsOwnedByActiveRequest(t *testing.T) {
+	content, err := os.ReadFile("telegram_client.js")
+	if err != nil {
+		t.Fatalf("read telegram_client.js: %v", err)
+	}
+	script := string(content)
+
+	selectStart := strings.Index(script, "  const selectChat = (chat, options = {}) => {")
+	selectEnd := strings.Index(script[selectStart:], "  const messageCacheKey =")
+	if selectStart < 0 || selectEnd <= 0 {
+		t.Fatal("chat selection behavior is missing")
+	}
+	selectBody := script[selectStart : selectStart+selectEnd]
+	if !strings.Contains(
+		selectBody,
+		`elements.messagesLoading?.setAttribute("hidden", "");`,
+	) {
+		t.Fatal("selecting a chat must not leave a loading spinner without an active message request")
+	}
+	if strings.Contains(
+		selectBody,
+		`elements.messagesLoading?.toggleAttribute("hidden", false);`,
+	) {
+		t.Fatal("chat selection must not start a loading state before a message request begins")
+	}
+
+	loadStart := strings.Index(script, "async function loadMessages(mode = \"latest\", notify = false, options = {}) {")
+	loadEnd := strings.Index(script[loadStart:], "  const restoreServerConversation = async (chat) => {")
+	if loadStart < 0 || loadEnd <= 0 {
+		t.Fatal("message loading behavior is missing")
+	}
+	loadBody := script[loadStart : loadStart+loadEnd]
+	beginRequest := strings.Index(loadBody, "const requestID = ++state.messagesRequest;")
+	turnOn := strings.Index(loadBody, `elements.messagesLoading?.toggleAttribute("hidden", !replacePage);`)
+	turnOff := strings.LastIndex(loadBody, `elements.messagesLoading?.setAttribute("hidden", "");`)
+	if beginRequest < 0 || turnOn < 0 || turnOff < 0 || beginRequest > turnOn || turnOn > turnOff {
+		t.Fatal("message loading must begin after request ownership and end in the active request's finally path")
+	}
+	if !strings.Contains(loadBody, "finally {") ||
+		strings.Index(loadBody, "finally {") > turnOff {
+		t.Fatal("message loading must be cleared by the request's finally path")
+	}
+}
+
+func TestTelegramClientCompletesMediaSlotWhenPreviewLeavesDocument(t *testing.T) {
+	content, err := os.ReadFile("telegram_client.js")
+	if err != nil {
+		t.Fatalf("read telegram_client.js: %v", err)
+	}
+	script := string(content)
+
+	start := strings.Index(script, "  const startMediaPreview = async (image, url) => {")
+	if start < 0 {
+		t.Fatal("media preview loader behavior is missing")
+	}
+	end := strings.Index(script[start:], "  function pumpMediaPreview() {")
+	if end <= 0 {
+		t.Fatal("media preview queue behavior is missing")
+	}
+	body := script[start : start+end]
+	finally := strings.LastIndex(body, "finally {")
+	if finally < 0 {
+		t.Fatal("media preview loader must release its concurrency slot in finally")
+	}
+	if !strings.Contains(body[finally:], "completeMediaPreview(image);") {
+		t.Fatal("detached media previews must release the active preview slot")
+	}
+}
+
+func TestTelegramClientProfileLoadingRequiresVerifiedAccount(t *testing.T) {
+	content, err := os.ReadFile("telegram_client.js")
+	if err != nil {
+		t.Fatalf("read telegram_client.js: %v", err)
+	}
+	script := string(content)
+
+	selectStart := strings.Index(script, "  const selectChat = (chat, options = {}) => {")
+	selectEnd := strings.Index(script[selectStart:], "  const messageCacheKey =")
+	if selectStart < 0 || selectEnd <= 0 {
+		t.Fatal("chat selection behavior is missing")
+	}
+	selectBody := script[selectStart : selectStart+selectEnd]
+	guardedLoad := "if (accountVerified() && elements.profilePanel && !elements.profilePanel.hidden) {"
+	if !strings.Contains(selectBody, guardedLoad) {
+		t.Fatal("selecting a chat must not request Telegram profile data before verification")
+	}
+	if strings.Contains(selectBody, "\n    loadProfile({kind: \"chat\", chat});") {
+		t.Fatal("chat selection must not call loadProfile outside the verified guard")
+	}
+
+	profileStart := strings.Index(script, "  const openMessageProfile = (message) => {")
+	profileEnd := strings.Index(script[profileStart:], "  const scrollToBottom = () => {")
+	if profileStart < 0 || profileEnd <= 0 {
+		t.Fatal("message profile behavior is missing")
+	}
+	profileBody := script[profileStart : profileStart+profileEnd]
+	offlineGuard := strings.Index(profileBody, "if (!accountVerified()) {")
+	localProfile := strings.Index(profileBody, "updateProfile(state.selectedChat);")
+	networkProfile := strings.Index(profileBody, "loadProfile(")
+	if offlineGuard < 0 || localProfile < 0 || networkProfile < 0 ||
+		offlineGuard > localProfile || localProfile > networkProfile {
+		t.Fatal("message actions must show local profile data before any verified Telegram request")
+	}
+
+	toggleStart := strings.Index(
+		script,
+		"root.querySelectorAll(\"[data-toggle-profile]\").forEach((button) => {",
+	)
+	toggleEnd := strings.Index(script[toggleStart:], "  root.querySelector(\"[data-account-menu]\")")
+	if toggleStart < 0 || toggleEnd <= 0 {
+		t.Fatal("profile toggle behavior is missing")
+	}
+	toggleBody := script[toggleStart : toggleStart+toggleEnd]
+	showLocal := strings.Index(toggleBody, "setProfileOpen(true);")
+	verifiedGuard := strings.Index(toggleBody, "if (accountVerified()) {")
+	requestProfile := strings.Index(
+		toggleBody,
+		"loadProfile({kind: \"chat\", chat: state.selectedChat});",
+	)
+	if showLocal < 0 || verifiedGuard < 0 || requestProfile < 0 ||
+		showLocal > verifiedGuard || verifiedGuard > requestProfile {
+		t.Fatal("profile toggle must show local data first and require verification before a request")
+	}
+
+	loadStart := strings.Index(script, "  const loadProfile = async (target) => {")
+	loadEnd := strings.Index(script[loadStart:], "  const openProfileEditor = () => {")
+	if loadStart < 0 || loadEnd <= 0 {
+		t.Fatal("profile loading behavior is missing")
+	}
+	if !strings.Contains(
+		script[loadStart:loadStart+loadEnd],
+		`target.kind === "current" || target.chat?.type !== "user",`,
+	) {
+		t.Fatal("last-seen loading state must only be shown for a user peer")
+	}
+}
+
+func TestTelegramClientMessageWindowMergeBehavior(t *testing.T) {
+	content, err := os.ReadFile("telegram_client.js")
+	if err != nil {
+		t.Fatalf("read telegram_client.js: %v", err)
+	}
+	script := string(content)
+	mergeStart := strings.Index(script, "  const mergeMessageItems = (current, incoming) => {")
+	mergeEnd := strings.Index(script, "  const mediaPreviewURL = (message, chat) => {")
+	if mergeStart < 0 || mergeEnd <= mergeStart {
+		t.Fatal("message merge behavior block is missing")
+	}
+	functions := script[mergeStart:mergeEnd] +
+		"\nglobalThis.__mergeMessageItems = mergeMessageItems;" +
+		"\nglobalThis.__mergeLatestMessageItems = mergeLatestMessageItems;" +
+		"\nglobalThis.__cachedWindowNextBeforeID = cachedWindowNextBeforeID;"
+
+	testScript := `
+const assert = require("node:assert/strict");
+const normalizeMediaMetadata = (media) => {
+  if (!media || typeof media !== "object") {
+    return null;
+  }
+  return {
+    type: String(media.type || ""),
+    kind: String(media.kind || ""),
+    visual: Boolean(media.visual),
+    preview: Boolean(media.preview),
+    playable: Boolean(media.playable),
+    mime_type: String(media.mime_type || ""),
+    file_name: String(media.file_name || ""),
+    duration: Number(media.duration) || 0,
+    size: Number(media.size) || 0,
+    width: Number(media.width) || 0,
+    height: Number(media.height) || 0,
+    spoiler: Boolean(media.spoiler),
+    video: Boolean(media.video),
+    voice: Boolean(media.voice),
+    round: Boolean(media.round),
+  };
+};
+const sanitizeCachedMessage = (message) => {
+  const id = Number(message?.id);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    return null;
+  }
+  return {
+    id,
+    sender: String(message.sender || ""),
+    sender_id: Number(message.sender_id) || 0,
+    text: String(message.text || ""),
+    media_type: String(message.media_type || ""),
+    media: normalizeMediaMetadata(message.media),
+    sent_at: String(message.sent_at || ""),
+    outgoing: Boolean(message.outgoing),
+    direction: String(message.direction || ""),
+    service: message.service === true,
+  };
+};
+const normalizedMessage = (message) => {
+  const normalized = sanitizeCachedMessage(message);
+  return normalized ? {
+    ...normalized,
+    media: message?.media ? normalized.media : null,
+  } : null;
+};
+const items = (ids, text = "server") => ids.map((id) => ({
+  id,
+  sender: "",
+  text,
+  sent_at: new Date(id * 1000).toISOString(),
+  outgoing: false,
+}));
+
+const current = items([8, 9, 10, 11], "cached");
+assert.deepEqual(
+  __mergeLatestMessageItems(current, items([9, 10])).map((item) => item.id),
+  [8, 9, 10],
+  "latest response must be authoritative inside its ID window",
+);
+assert.deepEqual(
+  __mergeLatestMessageItems(current, items([])).map((item) => item.id),
+  [8, 9, 10, 11],
+  "an empty latest response must not erase locally retained history",
+);
+assert.deepEqual(
+  __mergeMessageItems(current, items([7, 9])).map((item) => item.id),
+  [7, 8, 9, 10, 11],
+  "older pages must union into the current history",
+);
+const allMessages = items(Array.from({length: 300}, (_, index) => index + 1));
+const retainedMessages = allMessages.slice(-150);
+assert.equal(
+  __cachedWindowNextBeforeID(allMessages, retainedMessages, 0),
+  151,
+  "truncated caches must load history from the oldest retained message",
+);
+const shortMessages = items(Array.from({length: 20}, (_, index) => index + 1));
+assert.equal(
+  __cachedWindowNextBeforeID(shortMessages, shortMessages, 0),
+  0,
+  "complete caches must keep the server's no-more-history marker",
+);
+assert.equal(
+  __cachedWindowNextBeforeID(shortMessages, shortMessages, 1),
+  1,
+  "complete caches must keep the server cursor",
+);
+`
+	cmd := exec.Command("node", "-e", functions+"\n"+testScript)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("telegram_client.js merge behavior failed: %v\n%s", err, output)
+	}
+}
+
 func TestTelegramClientUsesWebGeometry(t *testing.T) {
 	content, err := os.ReadFile("../css/telegram_client.css")
 	if err != nil {
@@ -173,6 +572,34 @@ func TestTelegramClientUsesWebGeometry(t *testing.T) {
 		if !strings.Contains(css, expected) {
 			t.Errorf("telegram_client.css missing geometry %q", expected)
 		}
+	}
+}
+
+func TestTelegramClientMediaStylesAndTemplatePresenceRow(t *testing.T) {
+	styles, err := os.ReadFile("../css/telegram_client.css")
+	if err != nil {
+		t.Fatalf("read telegram_client.css: %v", err)
+	}
+	for _, selector := range []string{
+		".tg-media-preview {",
+		".tg-media-preview img {",
+		".tg-media-preview-error {",
+		".tg-file-card {",
+		".tg-file-copy {",
+		"contain: layout paint;",
+		".tg-profile-body .tg-avatar img,",
+	} {
+		if !strings.Contains(string(styles), selector) {
+			t.Errorf("telegram_client.css missing %q", selector)
+		}
+	}
+	template, err := os.ReadFile("../../templates/telegram_client.html")
+	if err != nil {
+		t.Fatalf("read telegram_client.html: %v", err)
+	}
+	if !strings.Contains(string(template), "data-profile-status-row") ||
+		!strings.Contains(string(template), "最后上线") {
+		t.Fatal("profile template must expose the last-seen row")
 	}
 }
 

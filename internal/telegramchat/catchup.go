@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/gotd/td/telegram"
-	"github.com/gotd/td/tg"
 )
 
 type MessageCollection struct {
@@ -43,21 +42,26 @@ func (s *Service) CollectMessages(
 		if err != nil {
 			return err
 		}
+		self, err := client.Self(ctx)
+		if err != nil {
+			return err
+		}
+		selfID := self.GetID()
+		selfName := userDisplayName(self)
 		collection, err = collectMessagePages(
 			checkpointID,
 			pageSize,
 			maxPages,
 			func(beforeID, limit int) (MessagePage, error) {
-				result, err := client.API().MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
-					Peer:     inputPeer,
-					OffsetID: beforeID,
-					Limit:    limit,
-				})
+				result, err := client.API().MessagesGetHistory(
+					ctx,
+					messageHistoryRequest(inputPeer, beforeID, limit),
+				)
 				if err != nil {
 					return MessagePage{}, err
 				}
 				s.cacheMessagesResult(accountID, result, time.Now())
-				return mapMessages(result, limit)
+				return mapMessages(result, limit, selfID, selfName)
 			},
 		)
 		return err

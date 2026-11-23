@@ -23,6 +23,7 @@ func TestScriptUsesOnlyReferencedControls(t *testing.T) {
 		`aria-expanded`,
 		`data-page-tabs`,
 		`sessionStorage`,
+		`window.sessionStorage.clear()`,
 		`data-tab-close`,
 		`data-tabs-close-others`,
 		`data-login-view-web`,
@@ -42,10 +43,9 @@ func TestScriptUsesOnlyReferencedControls(t *testing.T) {
 		`const element = (tag, className = "", text = "") => {`,
 		`node.textContent = text`,
 		`passwordForm?.addEventListener`,
-		`password.minLength = 8`,
 		`password.maxLength = 128`,
-		`value.length < password.minLength`,
-		`密码需为 8 到 128 个字符`,
+		`!value || value.length > password.maxLength`,
+		`密码不能为空，且最多 128 个字符`,
 		`data-login-view-chat`,
 		`loadMessages(items[0])`,
 		`data-settings-tab`,
@@ -71,23 +71,42 @@ func TestScriptUsesOnlyReferencedControls(t *testing.T) {
 		`splitPhone(account.phone_number)`,
 		`? formatPhone(phoneNumber)`,
 		"phone_number: `+${String(data.get(\"phone_number\") || \"\").replace(/\\D/g, \"\")}`",
-		`copyValue(formatPhone(account.phone_number), "手机号")`,
+		`copyValue(formatPhone(account.phone_number), "手机号", "phone")`,
 		`createAccountRowActions(account)`,
-		`account-row-actions`,
-		`account-row-updated`,
+		`createAccountActionStack(account)`,
+		`data-account-feedback`,
+		`accountRowFeedback(account.id)`,
+		`setAccountRowFeedback(account.id, feedback, feedbackKind)`,
+		`account-action-more`,
+		`account-action-menu`,
+		`closeAccountActionMenu`,
+		`element("span", "", "更多")`,
+		`aria-haspopup`,
+		`aria-controls`,
+		`ArrowDown`,
+		`ArrowUp`,
+		`Home`,
+		`End`,
+		`appendMenuAction("账号资料"`,
+		`appendMenuAction("重新登录"`,
+		`appendMenuAction("删除账号"`,
+		`actionGroup.append(webAction, more)`,
+		`hour: "2-digit",`,
+		`minute: "2-digit",`,
+		`event.key === "Tab" && openAccountActionMenu`,
+		`const items = [...menu.querySelectorAll("[role='menuitem']")];`,
+		`const leavingMenu = event.shiftKey`,
+		`event.preventDefault();`,
 		`webAction.textContent = status.key === "online" ? "打开 Web" : "查看 Web"`,
 		`webAction.className = status.key === "online"`,
-		`actionGroup.append(webAction, relogin, refreshAction, profileAction, proxyAction, deleteAction)`,
-		`actionGroup.append(webAction, refreshAction, relogin, profileAction, proxyAction, deleteAction)`,
+		`account-action-primary`,
 		`if (/^\+\d+\s+\d+$/.test(raw)) {`,
 		`return raw;`,
 		"const normalized = `+${digits}`;",
 		"return `${countryCode} ${normalized.slice(countryCode.length)}`;",
 		`/api/v1/accounts/${encodeURIComponent(managedAccount.id)}`,
-		`relogin.textContent = "重新登录"`,
-		`["error", "stale"].includes(status.key)`,
 		`button button-primary button-compact`,
-		`refreshSingleAccount(account, refreshAction)`,
+		`refreshSingleAccount(account)`,
 		`refreshSelectedAccounts(accountIDs)`,
 		`Promise.allSettled(accountIDs.map`,
 		`outcome: Array.isArray(response?.outcomes) ? response.outcomes[0] : null`,
@@ -149,6 +168,21 @@ func TestScriptUsesOnlyReferencedControls(t *testing.T) {
 	if regexp.MustCompile(`\balert\(`).MatchString(script) {
 		t.Error("app.js must not block navigation with alert dialogs")
 	}
+	for _, removed := range []string{
+		`actionGroup.append(webAction, relogin, refreshAction`,
+		`actionGroup.append(webAction, refreshAction, relogin`,
+		`relogin.textContent = "重新登录"`,
+		`profileAction.textContent = "资料"`,
+		`proxyAction.textContent = account.proxy?.enabled`,
+		`deleteAction.textContent = "删除"`,
+		`tableCell(accountRowFeedback(account.id))`,
+		`account-feedback-cell`,
+		"feedback.id = `account-feedback-",
+	} {
+		if strings.Contains(script, removed) {
+			t.Errorf("app.js retains obsolete direct account action %q", removed)
+		}
+	}
 	for _, removed := range []string{"code_url", "fetch-code", "data-fetch-code"} {
 		if strings.Contains(script, removed) {
 			t.Errorf("app.js must not use code receiving behavior %q", removed)
@@ -166,6 +200,95 @@ func TestScriptAvoidsUnsafeDOMAPIs(t *testing.T) {
 		if strings.Contains(script, forbidden) {
 			t.Errorf("app.js must not use %q", forbidden)
 		}
+	}
+}
+
+func TestAccountActionMenuStylesStayCompact(t *testing.T) {
+	content, err := os.ReadFile("../css/app.css")
+	if err != nil {
+		t.Fatalf("read app.css: %v", err)
+	}
+	styles := string(content)
+	accountActionsStart := strings.Index(styles, ".account-actions {")
+	if accountActionsStart < 0 {
+		t.Fatal("app.css does not define account actions")
+	}
+	accountActionsEnd := strings.Index(styles[accountActionsStart:], ".account-identity-copy {")
+	if accountActionsEnd < 0 {
+		t.Fatal("app.css does not delimit account action styles")
+	}
+	accountActionsStyles := styles[accountActionsStart : accountActionsStart+accountActionsEnd]
+	for _, expected := range []string{
+		".accounts-table th:nth-child(7) {",
+		"width: 20%;",
+		".account-actions {",
+		".account-action-more {",
+		".account-action-menu {",
+		".account-action-menu button.is-danger",
+		".account-action-menu.is-above",
+		".account-actions-stack {",
+	} {
+		if !strings.Contains(styles, expected) {
+			t.Errorf("app.css missing compact account action style %q", expected)
+		}
+	}
+	if strings.Contains(accountActionsStyles, `grid-template-columns: repeat(3, minmax(0, 1fr));`) {
+		t.Error("account actions must not render all six controls in a three-column grid")
+	}
+	desktopBreakpoint := strings.Index(styles, "@media (max-width: 767px)")
+	mobileRules := ""
+	if desktopBreakpoint >= 0 {
+		mobileRules = styles[desktopBreakpoint:]
+	}
+	for _, expected := range []string{
+		"@media (min-width: 768px) and (max-width: 1100px)",
+		".accounts-table th:nth-child(7) {",
+		"width: 114px;",
+		"@media (min-width: 920px) and (max-width: 1100px)",
+		"width: 128px;",
+		".accounts-table th:nth-child(5),",
+		"display: none;",
+		"grid-template-columns: minmax(0, 1fr);",
+		".account-toolbar .heading-actions {",
+		".account-filter-search {",
+		"grid-column: 1 / -1;",
+		"@media (min-width: 921px) and (max-width: 1100px)",
+		"grid-template-columns: minmax(150px, 1.5fr) repeat(2, minmax(104px, 0.65fr)) auto;",
+	} {
+		if !strings.Contains(styles, expected) {
+			t.Errorf("app.css missing medium account-table style %q", expected)
+		}
+	}
+	mediumStart := strings.Index(styles, "@media (min-width: 768px) and (max-width: 1100px)")
+	if mediumStart < 0 {
+		t.Fatal("app.css does not define the medium account-table breakpoint")
+	}
+	mediumRules := styles[mediumStart:]
+	if closing := strings.Index(mediumRules, "\n}\n"); closing >= 0 {
+		mediumRules = mediumRules[:closing]
+	}
+	if strings.Contains(mediumRules, "min-width: 1040px;") {
+		t.Error("medium account tables must fit the viewport instead of requiring a 1040px scroll")
+	}
+	for _, obsolete := range []string{"position: sticky;", "right: 0;"} {
+		if strings.Contains(mediumRules, obsolete) {
+			t.Errorf("medium account tables must not rely on off-screen sticky actions: %q", obsolete)
+		}
+	}
+	if !strings.Contains(mobileRules, ".accounts-table-wrap {") ||
+		!strings.Contains(mobileRules, ".accounts-mobile-list {") {
+		t.Error("account cards must only replace the desktop table below the 767px breakpoint")
+	}
+	intermediateBreakpoint := strings.Index(styles, "@media (max-width: 1100px)")
+	intermediateRules := ""
+	if intermediateBreakpoint >= 0 {
+		intermediateRules = styles[intermediateBreakpoint:]
+		if closing := strings.Index(intermediateRules, "\n}\n"); closing >= 0 {
+			intermediateRules = intermediateRules[:closing]
+		}
+	}
+	if strings.Contains(intermediateRules, ".accounts-table-wrap") {
+		t.Error("a 1100px breakpoint must not hide the account table")
 	}
 }
 

@@ -3,7 +3,6 @@ package monitorscheduler
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -575,21 +574,19 @@ func (s *Scheduler) ingestCollection(
 		media := operations.MediaRecord{}
 		if message.Media != nil {
 			media = operations.MediaRecord{
-				Type:          message.Media.Type,
-				Kind:          message.Media.Kind,
-				ID:            message.Media.ID,
-				DCID:          message.Media.DCID,
-				MimeType:      message.Media.MimeType,
-				FileName:      message.Media.FileName,
-				Size:          message.Media.Size,
-				Width:         message.Media.Width,
-				Height:        message.Media.Height,
-				Spoiler:       message.Media.Spoiler,
-				Video:         message.Media.Video,
-				Voice:         message.Media.Voice,
-				Round:         message.Media.Round,
-				AccessHash:    message.Media.AccessHash,
-				FileReference: base64.StdEncoding.EncodeToString(message.Media.FileReference),
+				Type:     message.Media.Type,
+				Kind:     message.Media.Kind,
+				ID:       message.Media.ID,
+				DCID:     message.Media.DCID,
+				MimeType: message.Media.MimeType,
+				FileName: message.Media.FileName,
+				Size:     message.Media.Size,
+				Width:    message.Media.Width,
+				Height:   message.Media.Height,
+				Spoiler:  message.Media.Spoiler,
+				Video:    message.Media.Video,
+				Voice:    message.Media.Voice,
+				Round:    message.Media.Round,
 			}
 		}
 		messages = append(messages, operations.MessageRecord{
@@ -599,6 +596,7 @@ func (s *Scheduler) ingestCollection(
 			PeerTitle: target.PeerTitle,
 			MessageID: message.ID,
 			Sender:    message.Sender,
+			Direction: message.Direction,
 			Text:      message.Text,
 			MediaType: message.MediaType,
 			Media:     media,

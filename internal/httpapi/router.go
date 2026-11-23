@@ -4,7 +4,6 @@ package httpapi
 import (
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -108,6 +107,18 @@ type TelegramChatService interface {
 		peerID int64,
 	) (telegramchat.Profile, error)
 	Avatar(ctx context.Context, accountID int64, peerType string, peerID int64) (telegramchat.Avatar, error)
+	MediaPreview(
+		ctx context.Context,
+		accountID int64,
+		peerType string,
+		peerID int64,
+		messageID int,
+	) (telegramchat.MediaPreview, error)
+	CachedConversation(
+		accountID int64,
+		peerType string,
+		peerID int64,
+	) (telegramchat.CachedConversation, bool)
 	DeleteMessages(
 		ctx context.Context,
 		accountID int64,
@@ -207,6 +218,13 @@ type OperationsService interface {
 		messageIDs []int,
 		actor string,
 	) (string, error)
+	DeletedMessageIDs(
+		ctx context.Context,
+		accountID int64,
+		peerType string,
+		peerID int64,
+		messageIDs []int,
+	) (map[int]struct{}, error)
 	MonitorSummary(ctx context.Context) (operations.MonitorSummary, error)
 	ListCollectionTargets(ctx context.Context) ([]operations.CollectionTarget, error)
 	SearchMessages(ctx context.Context, filter operations.MessageQuery) (operations.MessagePage, error)
@@ -448,6 +466,14 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc(
 		"POST /api/v1/accounts/{id}/chats/{peerType}/{peerID}/messages/forward",
 		a.requireAPIPermission(auth.PermissionChatOperate, a.forwardChatMessages),
+	)
+	mux.HandleFunc(
+		"GET /api/v1/accounts/{id}/chats/{peerType}/{peerID}/messages/{messageID}/media",
+		a.requireAPIPermission(auth.PermissionChatRead, a.getChatMediaPreview),
+	)
+	mux.HandleFunc(
+		"GET /api/v1/accounts/{id}/chats/{peerType}/{peerID}/messages/cache",
+		a.requireAPIPermission(auth.PermissionChatRead, a.getCachedChatMessages),
 	)
 	mux.HandleFunc("GET /api/v1/accounts/{id}/profile",
 		a.requireAPIPermission(auth.PermissionAccountRead, a.getCurrentProfile))
@@ -2477,8 +2503,121 @@ func (a *API) listChatMessages(w http.ResponseWriter, r *http.Request) {
 		a.writeChatError(r.Context(), w, accountID, err)
 		return
 	}
+	visible, err := a.filterLocallyDeletedMessages(
+		r.Context(),
+		accountID,
+		peerType,
+		peerID,
+		page.Items,
+	)
+	if err != nil {
+		a.writeDeletedMessageStateError(w, accountID, peerType, peerID, err)
+		return
+	}
+	if len(visible) != len(page.Items) {
+		page.Total = len(visible)
+		page.Items = visible
+	}
 	a.indexMessages(r.Context(), accountID, peerType, peerID, page.Items)
 	writeJSON(w, http.StatusOK, page)
+}
+
+func (a *API) getCachedChatMessages(w http.ResponseWriter, r *http.Request) {
+	accountID, peerType, peerID, ok := a.authorizedCachedChatPeer(w, r)
+	if !ok {
+		return
+	}
+	cached, found := a.chats.CachedConversation(accountID, peerType, peerID)
+	if !found {
+		writeError(w, http.StatusNotFound, "chat_cache_not_found",
+			"该会话尚未在本服务内读取过")
+		return
+	}
+	visible, err := a.filterLocallyDeletedMessages(
+		r.Context(),
+		accountID,
+		peerType,
+		peerID,
+		cached.Items,
+	)
+	if err != nil {
+		a.writeDeletedMessageStateError(w, accountID, peerType, peerID, err)
+		return
+	}
+	cached.Items = visible
+	writeJSON(w, http.StatusOK, cached)
+}
+
+func (a *API) filterLocallyDeletedMessages(
+	ctx context.Context,
+	accountID int64,
+	peerType string,
+	peerID int64,
+	items []telegramchat.Message,
+) ([]telegramchat.Message, error) {
+	if a.operations == nil || len(items) == 0 {
+		return items, nil
+	}
+	messageIDs := make([]int, 0, len(items))
+	for _, item := range items {
+		messageIDs = append(messageIDs, item.ID)
+	}
+	deleted, err := a.operations.DeletedMessageIDs(
+		ctx,
+		accountID,
+		peerType,
+		peerID,
+		messageIDs,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if len(deleted) == 0 {
+		return items, nil
+	}
+	visible := make([]telegramchat.Message, 0, len(items)-len(deleted))
+	for _, item := range items {
+		if _, hidden := deleted[item.ID]; !hidden {
+			visible = append(visible, item)
+		}
+	}
+	return visible, nil
+}
+
+func (a *API) writeDeletedMessageStateError(
+	w http.ResponseWriter,
+	accountID int64,
+	peerType string,
+	peerID int64,
+	err error,
+) {
+	a.logger.Error(
+		"filter locally deleted messages",
+		"account_id", accountID,
+		"peer_type", peerType,
+		"peer_id", peerID,
+		"error", err,
+	)
+	writeError(w, http.StatusServiceUnavailable, "message_delete_state_unavailable",
+		"无法确认本地删除状态，暂时不能显示该会话消息")
+}
+
+// authorizedCachedChatPeer permits local, read-only cached history for stale
+// accounts without contacting Telegram. A cached read must never renew an
+// account's verification state or make live chat requests on its behalf.
+func (a *API) authorizedCachedChatPeer(
+	w http.ResponseWriter,
+	r *http.Request,
+) (int64, string, int64, bool) {
+	accountID, ok := a.authorizedLocalAccount(w, r)
+	if !ok {
+		return 0, "", 0, false
+	}
+	peerType, peerID, ok := parseChatPeer(w, r)
+	if !ok {
+		return 0, "", 0, false
+	}
+	return accountID, peerType, peerID, true
 }
 
 func (a *API) indexMessages(
@@ -2498,21 +2637,19 @@ func (a *API) indexMessages(
 		media := operations.MediaRecord{}
 		if item.Media != nil {
 			media = operations.MediaRecord{
-				Type:          item.Media.Type,
-				Kind:          item.Media.Kind,
-				ID:            item.Media.ID,
-				DCID:          item.Media.DCID,
-				MimeType:      item.Media.MimeType,
-				FileName:      item.Media.FileName,
-				Size:          item.Media.Size,
-				Width:         item.Media.Width,
-				Height:        item.Media.Height,
-				Spoiler:       item.Media.Spoiler,
-				Video:         item.Media.Video,
-				Voice:         item.Media.Voice,
-				Round:         item.Media.Round,
-				AccessHash:    item.Media.AccessHash,
-				FileReference: base64.StdEncoding.EncodeToString(item.Media.FileReference),
+				Type:     item.Media.Type,
+				Kind:     item.Media.Kind,
+				ID:       item.Media.ID,
+				DCID:     item.Media.DCID,
+				MimeType: item.Media.MimeType,
+				FileName: item.Media.FileName,
+				Size:     item.Media.Size,
+				Width:    item.Media.Width,
+				Height:   item.Media.Height,
+				Spoiler:  item.Media.Spoiler,
+				Video:    item.Media.Video,
+				Voice:    item.Media.Voice,
+				Round:    item.Media.Round,
 			}
 		}
 		records = append(records, operations.MessageRecord{
@@ -2521,6 +2658,7 @@ func (a *API) indexMessages(
 			PeerID:    peerID,
 			MessageID: item.ID,
 			Sender:    item.Sender,
+			Direction: item.Direction,
 			Text:      item.Text,
 			MediaType: item.MediaType,
 			Media:     media,
@@ -2547,6 +2685,16 @@ func (a *API) deleteChatMessages(w http.ResponseWriter, r *http.Request) {
 	if input.Scope != "me" && input.Scope != "all" {
 		writeError(w, http.StatusUnprocessableEntity, "invalid_delete_scope",
 			"scope must be me or all")
+		return
+	}
+	if peerType == "channel" && input.Scope == "all" {
+		writeError(w, http.StatusUnprocessableEntity, "unsupported_delete_scope",
+			"频道消息暂不支持从该操作入口删除")
+		return
+	}
+	if peerType == "channel" && input.Scope == "me" {
+		writeError(w, http.StatusUnprocessableEntity, "unsupported_delete_scope",
+			"Telegram 不支持仅删除频道消息的当前账号副本")
 		return
 	}
 	if err := a.chats.DeleteMessages(
@@ -2576,8 +2724,15 @@ func (a *API) deleteChatMessages(w http.ResponseWriter, r *http.Request) {
 				"peer_id", peerID,
 				"error", err,
 			)
-			writeError(w, http.StatusInternalServerError, "deletion_evidence_failed",
-				"消息已从 Telegram 删除，但本地证据记录失败；请重试以完成记录")
+			writeJSON(w, http.StatusOK, map[string]any{
+				"deleted": true,
+				"scope":   input.Scope,
+				"warning": "消息处理失败，删除前的位置记录未能保存；请联系管理员核查",
+				"error": map[string]any{
+					"code":    "deletion_evidence_failed",
+					"message": "消息处理失败，删除前的位置记录未能保存；请联系管理员核查",
+				},
+			})
 			return
 		}
 	}
@@ -2684,6 +2839,7 @@ func (a *API) getChatAvatar(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", avatar.ContentType)
 	w.Header().Set("Cache-Control", "private, max-age=900")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Length", strconv.Itoa(len(avatar.Data)))
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write(avatar.Data); err != nil {
@@ -2703,10 +2859,42 @@ func (a *API) getCurrentAvatar(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", avatar.ContentType)
 	w.Header().Set("Cache-Control", "private, max-age=900")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Length", strconv.Itoa(len(avatar.Data)))
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write(avatar.Data); err != nil {
 		a.logger.Debug("write current Telegram avatar", "account_id", accountID, "error", err)
+	}
+}
+
+func (a *API) getChatMediaPreview(w http.ResponseWriter, r *http.Request) {
+	accountID, peerType, peerID, ok := a.authorizedChatPeer(w, r)
+	if !ok {
+		return
+	}
+	messageID, err := strconv.Atoi(r.PathValue("messageID"))
+	if err != nil || messageID <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid_message_id", "message ID must be a positive integer")
+		return
+	}
+	preview, err := a.chats.MediaPreview(
+		r.Context(),
+		accountID,
+		peerType,
+		peerID,
+		messageID,
+	)
+	if err != nil {
+		a.writeChatError(r.Context(), w, accountID, err)
+		return
+	}
+	w.Header().Set("Content-Type", preview.ContentType)
+	w.Header().Set("Cache-Control", "private, max-age=900")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Length", strconv.Itoa(len(preview.Data)))
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(preview.Data); err != nil {
+		a.logger.Debug("write Telegram media preview", "account_id", accountID, "error", err)
 	}
 }
 
@@ -2782,6 +2970,32 @@ func (a *API) authorizedAccount(w http.ResponseWriter, r *http.Request) (int64, 
 	return accountID, true
 }
 
+// authorizedLocalAccount validates that the requested account exists and is
+// authorized for local reads. It deliberately does not perform a Telegram
+// freshness check because callers only serve locally held data.
+func (a *API) authorizedLocalAccount(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	accountID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || accountID <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid_id", "account ID must be a positive integer")
+		return 0, false
+	}
+	item, err := a.accounts.Get(r.Context(), accountID)
+	if errors.Is(err, account.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "account_not_found", "account was not found")
+		return 0, false
+	}
+	if err != nil {
+		a.logger.Error("get account for cached chat access", "account_id", accountID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not load account")
+		return 0, false
+	}
+	if item.Status != account.StatusOnline && item.Status != account.StatusError {
+		writeError(w, http.StatusConflict, "account_not_online", accountOfflineMessage(item))
+		return 0, false
+	}
+	return accountID, true
+}
+
 func accountVerificationFresh(item account.Account) bool {
 	if item.LastVerifiedAt == nil {
 		return false
@@ -2843,6 +3057,18 @@ func (a *API) writeChatError(
 			"Telegram 响应超时，请稍后重试")
 	case errors.Is(err, telegramchat.ErrPeerNotFound):
 		writeError(w, http.StatusNotFound, "chat_not_found", "未找到该聊天")
+	case errors.Is(err, telegramchat.ErrDeleteForbidden):
+		writeError(w, http.StatusConflict, "message_delete_forbidden",
+			"Telegram 不允许删除服务消息或受保护消息")
+	case errors.Is(err, telegramchat.ErrDeleteRejected):
+		writeError(w, http.StatusConflict, "message_delete_rejected",
+			"Telegram 未删除所选消息；消息可能受保护、已不可删除，或不是当前账号可操作的内容")
+	case errors.Is(err, telegramchat.ErrDeleteFailed):
+		writeError(w, http.StatusBadGateway, "message_delete_failed",
+			"Telegram 消息删除操作未完成，请稍后重试")
+	case errors.Is(err, telegramchat.ErrNoMediaPreview):
+		writeError(w, http.StatusNotFound, "media_preview_unavailable",
+			"该附件没有可安全显示的图片预览")
 	case errors.Is(err, telegramchat.ErrNoAvatar):
 		writeError(w, http.StatusNotFound, "avatar_not_found", "该会话没有头像")
 	case errors.Is(err, telegramchat.ErrInvalidInput):
@@ -3450,7 +3676,8 @@ func shouldAuditRequest(method, pattern string) bool {
 		"/api/v1/search/health",
 		"/api/v1/telegram/auth/qr/{loginID}",
 		"/api/v1/accounts/{id}/avatar",
-		"/api/v1/accounts/{id}/chats/{peerType}/{peerID}/avatar":
+		"/api/v1/accounts/{id}/chats/{peerType}/{peerID}/avatar",
+		"/api/v1/accounts/{id}/chats/{peerType}/{peerID}/messages/{messageID}/media":
 		return method != http.MethodGet
 	default:
 		return true

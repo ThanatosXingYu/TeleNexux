@@ -43,6 +43,8 @@
     profileTitle: root.querySelector("[data-profile-title]"),
     profileUsername: root.querySelector("[data-profile-username]"),
     profileType: root.querySelector("[data-profile-type]"),
+    profileStatus: root.querySelector("[data-profile-status]"),
+    profileStatusRow: root.querySelector("[data-profile-status-row]"),
     profileUnread: root.querySelector("[data-profile-unread]"),
     profileAccount: root.querySelector("[data-profile-account]"),
     profilePhone: root.querySelector("[data-profile-phone]"),
@@ -72,11 +74,74 @@
     toast: root.querySelector("[data-toast]"),
   };
 
+  const maxCachedMessagesPerChat = 150;
+  const maxCachedChats = 64;
+  const messageCacheMaxAge = 30 * 60 * 1000;
+  const emptyMessageCache = () => new Map();
+  const trimMessageCache = (cache) => {
+    const now = Date.now();
+    [...cache.entries()]
+      .filter(([, entry]) => now - Number(entry.loadedAt || 0) > messageCacheMaxAge)
+      .forEach(([key]) => cache.delete(key));
+    [...cache.entries()]
+      .sort((left, right) => Number(right[1].loadedAt || 0) - Number(left[1].loadedAt || 0))
+      .slice(maxCachedChats)
+      .forEach(([key]) => cache.delete(key));
+  };
+
+  const cachedMessagesFresh = (entry) => (
+    Boolean(entry) && Date.now() - Number(entry.loadedAt || 0) <= messageCacheMaxAge
+  );
+
+  const normalizeMediaMetadata = (media) => {
+    if (!media || typeof media !== "object") {
+      return null;
+    }
+    return {
+      type: String(media.type || ""),
+      kind: String(media.kind || ""),
+      visual: Boolean(media.visual),
+      preview: Boolean(media.preview),
+      playable: Boolean(media.playable),
+      mime_type: String(media.mime_type || ""),
+      file_name: String(media.file_name || ""),
+      duration: Number(media.duration) || 0,
+      size: Number(media.size) || 0,
+      width: Number(media.width) || 0,
+      height: Number(media.height) || 0,
+      spoiler: Boolean(media.spoiler),
+      video: Boolean(media.video),
+      voice: Boolean(media.voice),
+      round: Boolean(media.round),
+    };
+  };
+
+  const sanitizeCachedMessage = (message) => {
+    const id = Number(message?.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return null;
+    }
+    return {
+      id,
+      sender: String(message.sender || ""),
+      sender_id: Number(message.sender_id) || 0,
+      text: String(message.text || ""),
+      media_type: String(message.media_type || ""),
+      media: normalizeMediaMetadata(message.media),
+      sent_at: String(message.sent_at || ""),
+      outgoing: Boolean(message.outgoing),
+      direction: String(message.direction || ""),
+      service: message.service === true,
+    };
+  };
+
   const state = {
     account: null,
+    accountVerified: false,
     chats: [],
     filteredChats: [],
     selectedChat: null,
+    selectedChatID: "",
     messages: [],
     nextBeforeID: 0,
     activeFolder: "all",
@@ -94,10 +159,13 @@
     permissions: new Set(),
     profile: null,
     profileTarget: null,
+    profileRequest: 0,
     toastTimer: 0,
     messagesRequest: 0,
+    chatNavigationRequest: 0,
     dateFrame: 0,
     searchFallback: false,
+    messageCache: emptyMessageCache(),
   };
 
   const typeLabels = {
@@ -201,7 +269,7 @@
     element.hidden = !message;
   };
 
-  const showToast = (message) => {
+  const showToast = (message, duration = 2800) => {
     if (!elements.toast) {
       return;
     }
@@ -210,7 +278,7 @@
     elements.toast.hidden = false;
     state.toastTimer = window.setTimeout(() => {
       elements.toast.hidden = true;
-    }, 2800);
+    }, duration);
   };
 
   const countryCodes = [
@@ -226,9 +294,6 @@
     const digits = raw.replace(/\D/g, "");
     if (!digits) {
       return "未设置";
-    }
-    if (/^\+\d+\s+\d+$/.test(raw)) {
-      return raw;
     }
     const normalized = `+${digits}`;
     const countryCode = countryCodes.find((code) => normalized.startsWith(code)) || "";
@@ -275,11 +340,50 @@
   const isUnavailableAccountError = (error) => unavailableAccountCodes.has(error?.code);
 
   const accountAvailable = () => state.account?.status === "online";
+  const accountVerified = () => state.accountVerified === true;
+
+  const renderAccountSummary = (account) => {
+    if (!account) {
+      return;
+    }
+    const name = account.display_name || account.username || "Telegram 账号";
+    const verifiedAt = account.last_verified_at
+      ? new Date(account.last_verified_at).getTime()
+      : Number.NaN;
+    const fresh = Number.isFinite(verifiedAt) && Date.now() - verifiedAt <= 10 * 60 * 1000;
+    const online = account.status === "online" &&
+      (fresh || (Boolean(account.refresh_deferred) && Number.isFinite(verifiedAt)));
+    const stale = !online && ["online", "error"].includes(account.status);
+    const statusLabel = stale
+      ? "状态待复核"
+      : (account.refresh_deferred
+        ? "后台校验暂不可达"
+        : (statusLabels[account.status] || account.status));
+    if (elements.accountName) {
+      elements.accountName.textContent = name;
+    }
+    if (elements.accountMeta) {
+      elements.accountMeta.textContent = [
+        account.username ? `@${account.username}` : "",
+        formatPhone(account.phone_number),
+        statusLabel,
+      ].filter(Boolean).join(" · ");
+    }
+    if (accountVerified()) {
+      applyAvatar(elements.accountAvatar, name, "tg-avatar-small", currentAvatarURL());
+    }
+    elements.accountStatusDot?.classList.toggle("is-offline", !online);
+    if (elements.profileAccount) {
+      elements.profileAccount.textContent = `${name} · ${formatPhone(account.phone_number)}`;
+    }
+    return online;
+  };
 
   const avatarLoadConcurrency = 1;
   const avatarLoadTimeout = 12000;
   const avatarLoadQueue = [];
   const activeAvatarLoads = new Set();
+  const loadedAvatarURLs = new Set();
 
   const completeAvatarLoad = (image) => {
     if (!activeAvatarLoads.delete(image)) {
@@ -339,6 +443,21 @@
   const messageAvatarObserver = createAvatarObserver(elements.messageScroll);
   const avatarObservers = [avatarObserver, chatAvatarObserver, messageAvatarObserver].filter(Boolean);
 
+  const mediaPreviewObserver = typeof IntersectionObserver === "function"
+    ? new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) {
+          return;
+        }
+        const image = entry.target;
+        mediaPreviewObserver.unobserve(image);
+        if (image.dataset.mediaSrc && !image.src) {
+          queueMediaPreview(image, image.dataset.mediaSrc);
+        }
+      });
+    }, {root: elements.messageScroll, rootMargin: "120px"})
+    : null;
+
   const avatarObserverFor = (element) => {
     if (elements.messageScroll?.contains(element)) {
       return messageAvatarObserver;
@@ -350,7 +469,7 @@
   };
 
   const applyAvatar = (element, title, extraClass = "", avatarURL = "") => {
-    if (!element || (state.account && state.account.status !== "online")) {
+    if (!element) {
       return;
     }
     element.className = `tg-avatar ${extraClass} tg-avatar-color-${stableColorIndex(title)}`.replace(/\s+/g, " ").trim();
@@ -359,7 +478,15 @@
     fallback.className = "tg-avatar-fallback";
     fallback.textContent = initials(title);
     element.append(fallback);
-    if (!avatarURL) {
+    if (!avatarURL || !accountVerified()) {
+      return;
+    }
+    if (loadedAvatarURLs.has(avatarURL)) {
+      const cachedImage = document.createElement("img");
+      cachedImage.alt = "";
+      cachedImage.src = avatarURL;
+      element.classList.add("has-image");
+      element.append(cachedImage);
       return;
     }
     const image = document.createElement("img");
@@ -367,6 +494,7 @@
     image.loading = "lazy";
     image.decoding = "async";
     image.addEventListener("load", () => {
+      loadedAvatarURLs.add(avatarURL);
       completeAvatarLoad(image);
       element.classList.add("has-image");
     }, {once: true});
@@ -455,16 +583,75 @@
     return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
   };
 
+  const formatPresence = (presence) => {
+    if (!presence || typeof presence !== "object") {
+      return "最后上线时间不可见";
+    }
+    const state = String(presence.state || "");
+    const lastSeen = parseDate(presence.last_seen_at);
+    switch (state) {
+      case "online":
+        return "在线";
+      case "offline": {
+        if (!lastSeen) {
+          return "最近上线时间不可见";
+        }
+        const now = Date.now();
+        const difference = Math.max(0, now - lastSeen.getTime());
+        if (difference < 60_000) {
+          return "最后上线：刚刚";
+        }
+        if (difference < 3_600_000) {
+          return `最后上线：${Math.floor(difference / 60_000)} 分钟前`;
+        }
+        if (difference < 86_400_000 &&
+            startOfDay(lastSeen).getTime() === startOfDay(new Date()).getTime()) {
+          return `最后上线：${Math.floor(difference / 3_600_000)} 小时前`;
+        }
+        return `最后上线：${new Intl.DateTimeFormat("zh-CN", {
+          year: lastSeen.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        }).format(lastSeen)}`;
+      }
+      case "recently":
+        return "最近在线";
+      case "last_week":
+        return "一周内在线";
+      case "last_month":
+        return "一个月内在线";
+      case "hidden":
+        return "最后上线时间已隐藏";
+      default:
+        return "最后上线时间不可见";
+    }
+  };
+
   const mediaLabel = (type) => {
     if (!type) {
       return "";
     }
     const labels = {
+      "照片": "照片",
+      "图片": "图片",
+      "视频": "视频",
+      "音频": "音频",
+      "文件": "文件",
+      "贴纸": "贴纸",
+      "动图": "动图",
+      "视频消息": "视频消息",
+      "语音": "语音",
       photo: "照片",
+      image: "图片",
       video: "视频",
       audio: "音频",
       document: "文件",
       sticker: "贴纸",
+      animation: "动图",
+      video_message: "视频消息",
       gif: "GIF",
       voice: "语音",
     };
@@ -571,7 +758,7 @@
     bottom.append(preview, badges);
     content.append(top, bottom);
     button.append(avatar, content);
-    button.addEventListener("click", () => selectChat(chat));
+    button.addEventListener("click", () => openChat(chat));
     return button;
   };
 
@@ -598,8 +785,13 @@
           ? "Telegram 联系人搜索暂时不可用，最近会话中也没有匹配项。"
           : "已搜索最近会话和 Telegram 联系人，请输入用户名、姓名或会话名称。";
       } else {
-        elements.chatsEmptyTitle.textContent = state.activeFolder === "all" ? "暂无会话" : "这个分类暂无会话";
-        elements.chatsEmptyCopy.textContent = "Telegram 中没有符合当前筛选条件的聊天。";
+        const waitingForChats = state.account?.status === "pending";
+        elements.chatsEmptyTitle.textContent = waitingForChats
+          ? "正在同步会话"
+          : (state.activeFolder === "all" ? "暂无会话" : "这个分类暂无会话");
+        elements.chatsEmptyCopy.textContent = waitingForChats
+          ? "正在复核账号状态并从 Telegram 拉取最新会话。"
+          : "Telegram 中没有符合当前筛选条件的聊天。";
       }
     }
   };
@@ -615,6 +807,10 @@
     if (!accountAvailable()) {
       showToast("账号已掉线，请重新登录后再搜索");
       showReloginAction();
+      return;
+    }
+    if (!accountVerified()) {
+      showToast("正在确认真实授权状态，请稍后再搜索");
       return;
     }
     try {
@@ -662,6 +858,12 @@
     if (elements.profileType) {
       elements.profileType.textContent = typeLabels[chat.type] || "会话";
     }
+    if (elements.profileStatus) {
+      elements.profileStatus.textContent = accountVerified()
+        ? "正在读取最后上线状态..."
+        : "离线缓存中不读取最后上线状态";
+    }
+    elements.profileStatusRow?.toggleAttribute("hidden", chat.type !== "user");
     if (elements.profileBio) {
       elements.profileBio.hidden = true;
       elements.profileBio.textContent = "";
@@ -680,7 +882,9 @@
       elements.profileHeading.textContent = "聊天信息";
     }
     if (elements.profileNote) {
-      elements.profileNote.textContent = "更多资料正在从 Telegram 读取。";
+      elements.profileNote.textContent = accountVerified()
+        ? "更多资料正在从 Telegram 读取。"
+        : "当前仅展示本地缓存；重新授权后才会读取 Telegram 资料。";
     }
     elements.profileEdit?.setAttribute("hidden", "");
     elements.profileForm?.setAttribute("hidden", "");
@@ -720,6 +924,13 @@
     if (elements.profileType) {
       elements.profileType.textContent = typeLabels[profile.type] || "会话";
     }
+    if (elements.profileStatus) {
+      elements.profileStatus.textContent = profile.presence
+        ? formatPresence(profile.presence)
+        : "最后上线时间不可见";
+    }
+    const showsPresence = profile.type === "user" && !profile.is_self;
+    elements.profileStatusRow?.toggleAttribute("hidden", !showsPresence);
     if (elements.profilePhone) {
       elements.profilePhone.textContent = formatPhone(profile.phone_number);
     }
@@ -755,6 +966,28 @@
     showNotice(elements.profileError, "");
   };
 
+  const profileTargetKey = (target) => {
+    if (target?.kind === "current") {
+      return `current:${accountID}`;
+    }
+    return target?.chat
+      ? `${target.chat.type || ""}:${target.chat.peer_id || ""}`
+      : "";
+  };
+
+  const failProfile = (target, message) => {
+    if (profileTargetKey(target) !== profileTargetKey(state.profileTarget)) {
+      return;
+    }
+    if (elements.profileStatus) {
+      elements.profileStatus.textContent = "最后上线状态暂时不可用";
+    }
+    if (elements.profileNote) {
+      elements.profileNote.textContent = message;
+    }
+    showNotice(elements.profileError, message);
+  };
+
   const loadProfile = async (target) => {
     const url = profileURL(target);
     if (!url) {
@@ -765,18 +998,41 @@
       showReloginAction();
       return;
     }
+    if (!accountVerified()) {
+      showToast("正在确认真实授权状态，请稍后再查看资料");
+      return;
+    }
+    const requestID = ++state.profileRequest;
+    state.profileTarget = target;
     setProfileOpen(true);
+    if (elements.profileStatus) {
+      elements.profileStatus.textContent = target.kind === "current"
+        ? "当前账号"
+        : "正在读取最后上线状态...";
+    }
+    elements.profileStatusRow?.toggleAttribute(
+      "hidden",
+      target.kind === "current" || target.chat?.type !== "user",
+    );
+    showNotice(elements.profileError, "");
     if (elements.profileNote) {
       elements.profileNote.textContent = "正在从 Telegram 读取资料...";
     }
     try {
       const profile = await requestJSON(url);
+      if (requestID !== state.profileRequest) {
+        return;
+      }
       renderProfile(profile, target);
     } catch (error) {
+      if (requestID !== state.profileRequest) {
+        return;
+      }
       if (isUnavailableAccountError(error)) {
         markAccountUnavailable(error.message);
         return;
       }
+      failProfile(target, `资料读取失败：${error.message}`);
       showToast(error.message);
     }
   };
@@ -801,19 +1057,34 @@
     elements.profileForm.elements.namedItem("first_name")?.focus();
   };
 
-  const selectChat = (chat) => {
-    if (!accountAvailable()) {
-      showToast("账号已掉线，请重新登录后再查看会话");
-      showReloginAction();
+  const selectChat = (chat, options = {}) => {
+    if (!chat) {
+      return;
+    }
+    if (state.selectedChat &&
+        (state.selectedChat.id || `${state.selectedChat.type}:${state.selectedChat.peer_id}`) ===
+          (chat.id || `${chat.type}:${chat.peer_id}`)) {
+      state.selectedChat = chat;
+      updateSelectedChatRow();
       return;
     }
     state.selectedChat = chat;
-    state.messages = [];
-    state.nextBeforeID = 0;
+    state.selectedChatID = chat.id || `${chat.type}:${chat.peer_id}`;
+    const chatKey = messageCacheKey(chat);
+    const cachedEntry = state.messageCache.get(chatKey);
+    const cached = cachedMessagesFresh(cachedEntry) ? cachedEntry : null;
+    if (cachedEntry && !cached) {
+      state.messageCache.delete(chatKey);
+    }
+    resetMediaPreviews();
+    state.messages = cached?.messages || [];
+    state.nextBeforeID = Number(cached?.nextBeforeID) || 0;
     state.messagesRequest += 1;
     setSelectionMode(false);
     hideContextMenu();
     root.dataset.mobileView = "chat";
+    elements.messageList?.replaceChildren();
+    elements.stickyDate?.setAttribute("hidden", "");
 
     elements.threadEmpty?.setAttribute("hidden", "");
     elements.conversation?.removeAttribute("hidden");
@@ -832,11 +1103,396 @@
         : (typeLabels[chat.type] || "Telegram");
     }
     updateProfile(chat);
-    if (elements.profilePanel && !elements.profilePanel.hidden) {
+    if (accountVerified() && elements.profilePanel && !elements.profilePanel.hidden) {
       loadProfile({kind: "chat", chat});
     }
     updateSelectedChatRow();
-    loadMessages(true);
+    const haveCachedMessages = Boolean(cached?.messages?.length);
+    // Loading is owned by the message request, not by chat selection. A
+    // deferred or unavailable request must not leave an endless spinner.
+    elements.messagesLoading?.setAttribute("hidden", "");
+    elements.loadOlder?.setAttribute("hidden", "");
+    if (haveCachedMessages) {
+      renderMessages();
+      window.requestAnimationFrame(() => {
+        if (elements.messageScroll) {
+          elements.messageScroll.scrollTop = Number(cached.scrollTop) || 0;
+        }
+      });
+    }
+    if (!options.deferMessages && accountAvailable() && accountVerified()) {
+      loadMessages(haveCachedMessages ? "latest" : "initial", false, {
+        restore: haveCachedMessages,
+      });
+    } else if (!haveCachedMessages) {
+      showNotice(elements.messagesError, "正在确认真实授权状态，暂不发起 Telegram 请求。");
+    }
+  };
+
+  const messageCacheKey = (chat = state.selectedChat) => {
+    const peerKey = String(chat?.id || `${chat?.type || ""}:${chat?.peer_id || ""}`);
+    return `account:${accountID}:chat:${peerKey}`;
+  };
+
+  const normalizedMessage = (message) => {
+    const normalized = sanitizeCachedMessage(message);
+    return normalized ? {
+      ...normalized,
+      media: message?.media ? normalized.media : null,
+    } : null;
+  };
+
+  const mediaChanged = (previous, incoming) => {
+    const before = previous?.media || null;
+    const after = incoming?.media || null;
+    if (!before || !after) {
+      return Boolean(before) !== Boolean(after);
+    }
+    return before.kind !== after.kind ||
+      before.type !== after.type ||
+      before.visual !== after.visual ||
+      before.preview !== after.preview ||
+      before.playable !== after.playable ||
+      before.spoiler !== after.spoiler ||
+      before.file_name !== after.file_name ||
+      before.mime_type !== after.mime_type ||
+      before.size !== after.size ||
+      before.width !== after.width ||
+      before.height !== after.height ||
+      before.duration !== after.duration;
+  };
+
+  const mergeMessageItems = (current, incoming) => {
+    const byID = new Map();
+    incoming.forEach((message) => {
+      const normalized = normalizedMessage(message);
+      if (normalized) {
+        byID.set(normalized.id, normalized);
+      }
+    });
+    current.forEach((message) => {
+      const normalized = normalizedMessage(message);
+      if (normalized && !byID.has(normalized.id)) {
+        byID.set(normalized.id, normalized);
+      }
+    });
+    return [...byID.values()].sort((left, right) => left.id - right.id);
+  };
+
+  const cachedWindowNextBeforeID = (allMessages, retainedMessages, serverNextBeforeID) => {
+    if (retainedMessages.length < allMessages.length) {
+      return Number(retainedMessages[0]?.id) || 0;
+    }
+    return Number(serverNextBeforeID) || 0;
+  };
+
+  const cacheCurrentMessages = () => {
+    const chat = state.selectedChat;
+    if (!chat) {
+      return;
+    }
+    const key = messageCacheKey(chat);
+    const existing = state.messageCache.get(key);
+    if (!existing && state.messages.length === 0) {
+      return;
+    }
+    const allMessages = state.messages
+      .map(normalizedMessage)
+      .filter(Boolean);
+    const messages = allMessages.slice(-maxCachedMessagesPerChat);
+    state.messageCache.set(key, {
+      messages,
+      nextBeforeID: cachedWindowNextBeforeID(allMessages, messages, state.nextBeforeID),
+      scrollTop: elements.messageScroll?.scrollTop || 0,
+      loadedAt: Date.now(),
+    });
+    trimMessageCache(state.messageCache);
+  };
+
+  const cacheConversation = (chat, entry) => {
+    if (!chat) {
+      return;
+    }
+    const allMessages = entry.messages
+      .map(normalizedMessage)
+      .filter(Boolean);
+    const messages = allMessages.slice(-maxCachedMessagesPerChat);
+    state.messageCache.set(messageCacheKey(chat), {
+      messages,
+      nextBeforeID: cachedWindowNextBeforeID(
+        allMessages,
+        messages,
+        entry.nextBeforeID,
+      ),
+      scrollTop: Number(entry.scrollTop) || 0,
+      loadedAt: Date.now(),
+    });
+    trimMessageCache(state.messageCache);
+  };
+
+  const mergeLatestMessageItems = (current, incoming) => {
+    const oldestIncomingID = Math.min(...incoming.map((message) => Number(message.id)));
+    const retainedOlder = incoming.length === 0
+      ? current
+      : current.filter((message) => Number(message.id) < oldestIncomingID);
+    return mergeMessageItems(retainedOlder, incoming);
+  };
+
+  const mediaPreviewURL = (message, chat) => {
+    if (!message?.media?.preview || !chat?.type || !chat?.peer_id) {
+      return "";
+    }
+    return `/api/v1/accounts/${encodeURIComponent(accountID)}/chats/` +
+      `${encodeURIComponent(chat.type)}/` +
+      `${encodeURIComponent(chat.peer_id)}/messages/` +
+      `${encodeURIComponent(message.id)}/media`;
+  };
+
+  const formatFileSize = (value) => {
+    const bytes = Number(value);
+    if (!Number.isFinite(bytes) || bytes <= 0) {
+      return "";
+    }
+    if (bytes < 1024) {
+      return `${bytes} B`;
+    }
+    if (bytes < 1024 * 1024) {
+      return `${(bytes / 1024).toFixed(1)} KB`;
+    }
+    if (bytes < 1024 * 1024 * 1024) {
+      return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+    }
+    return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
+  };
+
+  const mediaPreviewConcurrency = 1;
+  const mediaPreviewTimeout = 12000;
+  const maxMediaPreviewBytes = 5 << 20;
+  const mediaPreviewQueue = [];
+  const activeMediaPreviews = new Set();
+  const loadedMediaPreviewURLs = new Map();
+
+  function completeMediaPreview(image) {
+    if (!activeMediaPreviews.delete(image)) {
+      return;
+    }
+    window.clearTimeout(Number(image.dataset.mediaTimer) || 0);
+    delete image.dataset.mediaTimer;
+    pumpMediaPreview();
+  }
+
+  const startMediaPreview = async (image, url) => {
+    if (!image.isConnected || activeMediaPreviews.has(image)) {
+      return;
+    }
+    const existingObjectURL = loadedMediaPreviewURLs.get(url);
+    if (existingObjectURL) {
+      image.src = existingObjectURL;
+      return;
+    }
+    activeMediaPreviews.add(image);
+    image.dataset.mediaURL = url;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), mediaPreviewTimeout);
+    image.dataset.mediaTimer = String(timeout);
+    try {
+      const response = await fetch(url, {
+        credentials: "same-origin",
+        cache: "force-cache",
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new Error("图片预览请求失败");
+      }
+      const contentType = String(response.headers.get("Content-Type") || "")
+        .split(";", 1)[0]
+        .trim()
+        .toLowerCase();
+      const blob = await response.blob();
+      if (!contentType.startsWith("image/") || blob.size <= 0 ||
+          blob.size > maxMediaPreviewBytes) {
+        throw new Error("图片预览格式或大小不受支持");
+      }
+      if (!image.isConnected) {
+        return;
+      }
+      const previewSource = image.dataset.mediaSrc || image.currentSrc || image.src;
+      const objectURL = URL.createObjectURL(blob);
+      loadedMediaPreviewURLs.set(previewSource || url, objectURL);
+      image.src = objectURL;
+    } catch {
+      if (image.isConnected) {
+        image.dispatchEvent(new Event("error"));
+      }
+    } finally {
+      completeMediaPreview(image);
+    }
+  };
+
+  function pumpMediaPreview() {
+    while (mediaPreviewQueue.length > 0 && !mediaPreviewQueue[0].image.isConnected) {
+      mediaPreviewQueue.shift();
+    }
+    if (!accountVerified()) {
+      return;
+    }
+    while (activeMediaPreviews.size < mediaPreviewConcurrency && mediaPreviewQueue.length > 0) {
+      const next = mediaPreviewQueue.shift();
+      if (next.image.isConnected) {
+        startMediaPreview(next.image, next.url);
+      }
+    }
+  }
+
+  const queueMediaPreview = (image, url) => {
+    if (!accountVerified()) {
+      return;
+    }
+    if (loadedMediaPreviewURLs.has(url)) {
+      image.src = loadedMediaPreviewURLs.get(url);
+      return;
+    }
+    if (
+      activeMediaPreviews.has(image) ||
+      mediaPreviewQueue.some((entry) => entry.image === image || entry.url === url)
+    ) {
+      return;
+    }
+    mediaPreviewQueue.push({image, url});
+    pumpMediaPreview();
+  };
+
+  const flushMediaPreviewQueue = () => {
+    mediaPreviewQueue.length = 0;
+    activeMediaPreviews.forEach((image) => {
+      window.clearTimeout(Number(image.dataset.mediaTimer) || 0);
+      delete image.dataset.mediaTimer;
+    });
+    activeMediaPreviews.clear();
+    loadedMediaPreviewURLs.forEach((objectURL) => URL.revokeObjectURL(objectURL));
+    loadedMediaPreviewURLs.clear();
+  };
+
+  const resetMediaPreviews = () => {
+    flushMediaPreviewQueue();
+    mediaPreviewObserver?.disconnect();
+  };
+
+  const observeMountedMediaPreviews = () => {
+    if (!elements.messageList || !mediaPreviewObserver) {
+      return;
+    }
+    elements.messageList.querySelectorAll(".tg-media-preview img").forEach((image) => {
+      if (!image.dataset.mediaSrc || image.src) {
+        return;
+      }
+      mediaPreviewObserver.observe(image);
+    });
+  };
+
+  const createMediaPreview = (message, chat) => {
+    const media = message.media;
+    if (!media) {
+      if (!message.media_type) {
+        return null;
+      }
+      const fallback = document.createElement("div");
+      fallback.className = "tg-file-card";
+      const icon = document.createElement("span");
+      icon.className = "icon icon-paperclip";
+      icon.setAttribute("aria-hidden", "true");
+      const copy = document.createElement("span");
+      copy.className = "tg-file-copy";
+      const name = document.createElement("strong");
+      name.textContent = mediaLabel(message.media_type) || "文件";
+      const meta = document.createElement("small");
+      meta.textContent = "附件";
+      copy.append(name, meta);
+      fallback.append(icon, copy);
+      return fallback;
+    }
+    if (!accountVerified()) {
+      return mediaThumbnailFallback(message);
+    }
+    if (media.preview && !media.spoiler && mediaPreviewURL(message, chat)) {
+      const figure = document.createElement("figure");
+      figure.hidden = false;
+      figure.className = "tg-media-preview";
+      const caption = document.createElement("figcaption");
+      caption.textContent = media.file_name || media.type || "图片";
+      const image = document.createElement("img");
+      image.alt = media.type || "图片附件";
+      image.loading = "lazy";
+      image.decoding = "async";
+      const previewURL = mediaPreviewURL(message, chat);
+      image.addEventListener("load", () => completeMediaPreview(image), {once: true});
+      image.addEventListener("error", () => {
+        completeMediaPreview(image);
+        image.remove();
+        const failedPreview = mediaThumbnailFallback(message);
+        if (failedPreview) {
+          if (figure.isConnected) {
+            figure.replaceWith(failedPreview);
+          } else {
+            figure.append(failedPreview);
+            figure.classList.add("is-fallback");
+          }
+        } else {
+          const fallback = document.createElement("span");
+          fallback.className = "tg-media-preview-error";
+          fallback.textContent = "图片预览暂时无法加载";
+          if (figure.isConnected) {
+            figure.replaceWith(fallback);
+          } else {
+            figure.append(fallback);
+          }
+        }
+        caption.hidden = true;
+      }, {once: true});
+      figure.append(image);
+      figure.append(caption);
+      if (loadedMediaPreviewURLs.has(previewURL)) {
+        image.src = loadedMediaPreviewURLs.get(previewURL);
+        image.hidden = false;
+        figure.classList.add("has-loaded-media");
+        return figure;
+      }
+      image.dataset.mediaSrc = previewURL;
+      return figure;
+    }
+    return mediaThumbnailFallback(message);
+  };
+
+  const mediaThumbnailFallback = (message) => {
+    const media = message?.media;
+    if (!media || media.kind === "web_page" ||
+        (!media.kind && !media.type && !media.file_name && !media.mime_type)) {
+      return null;
+    }
+    const card = document.createElement("div");
+    card.className = "tg-file-card";
+    const icon = document.createElement("span");
+    icon.className = media.kind === "video" || media.kind === "video_message"
+      ? "icon icon-play"
+      : media.kind === "voice" || media.kind === "audio"
+        ? "icon icon-mic"
+        : media.kind === "sticker" || media.kind === "animation"
+          ? "icon icon-image"
+          : "icon icon-paperclip";
+    icon.setAttribute("aria-hidden", "true");
+    const copy = document.createElement("span");
+    copy.className = "tg-file-copy";
+    const name = document.createElement("strong");
+    name.textContent = media.file_name || media.type || mediaLabel(message.media_type) || "文件";
+    const meta = document.createElement("small");
+    meta.textContent = [
+      media.mime_type || "",
+      formatFileSize(media.size),
+      media.duration ? `${media.duration} 秒` : "",
+    ].filter(Boolean).join(" · ") || "文件信息";
+    copy.append(name, meta);
+    card.append(icon, copy);
+    return card;
   };
 
   const sameMessageGroup = (left, right) => {
@@ -892,13 +1548,17 @@
     bubble.className = "tg-bubble";
     const text = document.createElement("p");
     text.className = "tg-message-text";
-    text.textContent = message.text || mediaLabel(message.media_type) || "空消息";
+    const media = createMediaPreview(message, chat);
+    text.textContent = message.text || (media ? "" : mediaLabel(message.media_type) || "空消息");
+    text.hidden = !text.textContent;
     bubble.append(text);
-    if (message.media_type && message.text) {
-      const media = document.createElement("span");
-      media.className = "tg-message-media";
-      media.textContent = `附件 · ${mediaLabel(message.media_type)}`;
+    if (media) {
       bubble.append(media);
+    } else if (message.media_type) {
+      const label = document.createElement("span");
+      label.className = "tg-message-media";
+      label.textContent = mediaLabel(message.media_type);
+      bubble.append(label);
     }
 
     const meta = document.createElement("div");
@@ -956,6 +1616,19 @@
     elements.messageList.replaceChildren(...nodes);
     updateSelectionUI();
     scheduleStickyDate();
+    window.requestAnimationFrame(observeMountedMediaPreviews);
+  };
+
+  const swapOlderMessages = (incoming) => {
+    const previousHeight = elements.messageScroll?.scrollHeight || 0;
+    const previousTop = elements.messageScroll?.scrollTop || 0;
+    const merged = mergeMessageItems(state.messages, incoming);
+    state.messages = merged;
+    renderMessages();
+    if (elements.messageScroll) {
+      elements.messageScroll.scrollTop =
+        elements.messageScroll.scrollHeight - previousHeight + previousTop;
+    }
   };
 
   const updateStickyDate = () => {
@@ -993,6 +1666,7 @@
     root.querySelectorAll("[data-selection-forward], [data-selection-delete]").forEach((button) => {
       button.disabled = count === 0;
     });
+    root.querySelector("[data-selection-delete]")?.toggleAttribute("disabled", count === 0);
     root.querySelector("[data-toggle-selection]")?.setAttribute(
       "aria-pressed",
       String(state.selectionMode),
@@ -1070,6 +1744,17 @@
       return;
     }
     state.contextMessage = message;
+    const canDelete = accountAvailable() && hasPermission("chat:operate");
+    const deleteAction = elements.contextMenu?.querySelector("[data-context-action='delete']");
+    deleteAction?.toggleAttribute("disabled", !canDelete);
+    deleteAction?.setAttribute(
+      "title",
+      canDelete
+        ? (message.service
+          ? "Telegram 通常会拒绝删除这类服务消息"
+          : "")
+        : "账号离线或当前用户没有删除消息权限",
+    );
     placeContextMenu(elements.contextMenu, event);
   };
 
@@ -1107,7 +1792,8 @@
     if (!state.selectedChat || !elements.forwardDialog || !elements.forwardTarget) {
       return;
     }
-    const ids = [...new Set(messageIDs.map(Number).filter((id) => id > 0))];
+    const availableIDs = new Set(state.messages.map((message) => Number(message.id)));
+    const ids = [...new Set(messageIDs.map(Number).filter((id) => id > 0 && availableIDs.has(id)))];
     if (ids.length === 0) {
       return;
     }
@@ -1233,10 +1919,17 @@
     if (!elements.deleteDialog) {
       return;
     }
-    const ids = [...new Set(messageIDs.map(Number).filter((id) => id > 0))];
+    const requested = new Set(messageIDs.map(Number).filter((id) => id > 0));
+    const ids = state.messages
+      .filter((message) => requested.has(Number(message.id)))
+      .map((message) => Number(message.id));
     if (ids.length === 0) {
+      showToast("没有可删除的消息");
       return;
     }
+    const serviceOnly = state.messages
+      .filter((message) => requested.has(Number(message.id)))
+      .every((message) => message.service);
     state.actionMessageIDs = ids;
     if (elements.deleteCount) {
       elements.deleteCount.textContent = String(ids.length);
@@ -1245,11 +1938,33 @@
     if (safeScope) {
       safeScope.checked = true;
     }
+    const allScope = elements.deleteForm?.querySelector('input[name="scope"][value="all"]');
+    const isChannel = state.selectedChat?.type === "channel";
+    if (isChannel) {
+      state.actionMessageIDs = [];
+      showToast("Telegram 不支持仅删除频道消息的当前账号副本");
+      return;
+    }
+    if (allScope) {
+      allScope.disabled = false;
+      allScope.closest("label")?.classList.remove("is-disabled");
+    }
     showNotice(elements.deleteError, "");
+    if (serviceOnly) {
+      showNotice(
+        elements.deleteError,
+        "这类 Login Code 等服务消息受 Telegram 限制，通常会拒绝删除；提交后将以 Telegram 的返回结果为准。",
+      );
+    }
     elements.deleteDialog.showModal();
   };
 
   const openMessageProfile = (message) => {
+    if (!accountVerified()) {
+      updateProfile(state.selectedChat);
+      setProfileOpen(true);
+      return;
+    }
     if (message.outgoing || state.selectedChat?.type === "user") {
       if (message.outgoing) {
         loadProfile({kind: "current"});
@@ -1273,16 +1988,6 @@
     loadProfile({kind: "chat", chat: state.selectedChat});
   };
 
-  const mergeMessages = (items) => {
-    const byID = new Map(state.messages.map((message) => [message.id, message]));
-    items.forEach((message) => {
-      if (Number.isFinite(Number(message.id))) {
-        byID.set(Number(message.id), message);
-      }
-    });
-    state.messages = [...byID.values()].sort((left, right) => Number(left.id) - Number(right.id));
-  };
-
   const scrollToBottom = () => {
     window.requestAnimationFrame(() => {
       if (elements.messageScroll) {
@@ -1291,52 +1996,98 @@
     });
   };
 
-  async function loadMessages(reset) {
+  async function loadMessages(mode = "latest", notify = false, options = {}) {
     const chat = state.selectedChat;
     if (!chat) {
       return;
     }
     if (!accountAvailable()) {
+      elements.messagesLoading?.setAttribute("hidden", "");
       showNotice(elements.messagesError, "账号已掉线，请重新登录后再读取消息");
       showReloginAction();
       return;
     }
+    if (!accountVerified()) {
+      elements.messagesLoading?.setAttribute("hidden", "");
+      showNotice(elements.messagesError, "正在确认真实授权状态，暂不发起 Telegram 请求。");
+      return;
+    }
     const requestID = ++state.messagesRequest;
+    const chatKey = messageCacheKey(chat);
+    const latestPage = mode === "latest";
+    const replacePage = mode === "initial";
     const previousHeight = elements.messageScroll?.scrollHeight || 0;
     const previousTop = elements.messageScroll?.scrollTop || 0;
-    elements.messagesLoading?.removeAttribute("hidden");
+    const previousMessages = state.messages;
+    elements.messagesLoading?.toggleAttribute("hidden", !replacePage);
     elements.loadOlder?.setAttribute("disabled", "");
     showNotice(elements.messagesError, "");
-    if (reset) {
-      state.messages = [];
-      state.nextBeforeID = 0;
+    if (replacePage) {
       elements.messageList?.replaceChildren();
       elements.stickyDate?.setAttribute("hidden", "");
     }
 
     try {
       const params = new URLSearchParams({limit: "50"});
-      if (!reset && state.nextBeforeID > 0) {
+      if (!latestPage && state.nextBeforeID > 0) {
         params.set("before_id", String(state.nextBeforeID));
       }
       const payload = await requestJSON(
         `/api/v1/accounts/${encodeURIComponent(accountID)}/chats/` +
           `${encodeURIComponent(chat.type)}/${encodeURIComponent(chat.peer_id)}/messages?${params}`,
       );
-      if (requestID !== state.messagesRequest || state.selectedChat?.id !== chat.id) {
+      if (requestID !== state.messagesRequest || messageCacheKey() !== chatKey) {
         return;
       }
       const items = Array.isArray(payload?.items) ? payload.items.slice().reverse() : [];
-      mergeMessages(items);
-      state.nextBeforeID = Number(payload?.next_before_id) || 0;
-      renderMessages();
+      const previousByID = new Map(previousMessages.map((message) => [Number(message.id), message]));
+      const newItems = items.filter((message) => !previousByID.has(Number(message.id)));
+      const changed = newItems.length > 0 || items.some((message) => {
+        const previous = previousByID.get(Number(message.id));
+        return previous && (
+          previous.text !== message.text ||
+          previous.media_type !== message.media_type ||
+          mediaChanged(previous, message) ||
+          previous.outgoing !== message.outgoing ||
+          previous.sent_at !== message.sent_at
+        );
+      });
+      const nextMessages = latestPage
+        ? mergeLatestMessageItems(previousMessages, items)
+        : mergeMessageItems(previousMessages, items);
+      if (replacePage) {
+        const latestRequestedID = items.length > 0
+          ? Math.min(...items.map((message) => Number(message.id)))
+          : Infinity;
+        state.messages = nextMessages.filter(
+          (message) => Number(message.id) >= latestRequestedID -
+            maxCachedMessagesPerChat,
+        );
+      } else {
+        state.messages = nextMessages;
+      }
+      const messagesChanged = JSON.stringify(state.messages) !== JSON.stringify(previousMessages);
+      if (!latestPage || state.nextBeforeID === 0 || items.length > 0) {
+        state.nextBeforeID = Number(payload?.next_before_id) || 0;
+      }
+      if (changed || messagesChanged) {
+        renderMessages();
+      }
+      cacheCurrentMessages();
       elements.loadOlder?.toggleAttribute("hidden", state.nextBeforeID <= 0);
-      if (reset) {
+      if (replacePage && previousMessages.length === 0) {
         scrollToBottom();
-      } else if (elements.messageScroll) {
+      } else if (latestPage && previousMessages.length === 0) {
+        scrollToBottom();
+      } else if (!latestPage && elements.messageScroll) {
         elements.messageScroll.scrollTop = elements.messageScroll.scrollHeight - previousHeight + previousTop;
+      } else if (elements.messageScroll) {
+        elements.messageScroll.scrollTop = previousTop;
       }
       scheduleStickyDate();
+      if (notify && !changed && !messagesChanged) {
+        showToast("当前会话没有新消息");
+      }
     } catch (error) {
       if (requestID === state.messagesRequest) {
         if (isUnavailableAccountError(error)) {
@@ -1356,11 +2107,91 @@
     }
   }
 
-  const loadChats = async (notify = false) => {
-    if (state.account && !accountAvailable()) {
-      markAccountUnavailable(
-        state.account.status_reason || "该账号当前不可用，请重新登录后再查看会话",
+  const restoreServerConversation = async (chat) => {
+    if (!chat) {
+      return false;
+    }
+    const chatKey = messageCacheKey(chat);
+    if (cachedMessagesFresh(state.messageCache.get(chatKey))) {
+      return false;
+    }
+    try {
+      const payload = await requestJSON(
+        `/api/v1/accounts/${encodeURIComponent(accountID)}/chats/` +
+          `${encodeURIComponent(chat.type)}/${encodeURIComponent(chat.peer_id)}/messages/cache`,
       );
+      if (!payload || !Array.isArray(payload.items)) {
+        return false;
+      }
+      const allMessages = mergeMessageItems([],
+        payload.items.slice().reverse(),
+      );
+      const messages = allMessages.slice(-maxCachedMessagesPerChat);
+      cacheConversation(chat, {
+        messages,
+        nextBeforeID: cachedWindowNextBeforeID(
+          allMessages,
+          messages,
+          payload.next_before_id,
+        ),
+        scrollTop: 0,
+      });
+      return true;
+    } catch (error) {
+      if (error.code !== "chat_cache_not_found" && error.code !== "chat_not_found" &&
+          !isUnavailableAccountError(error)) {
+        showToast(`会话缓存读取失败：${error.message}`);
+      }
+      return false;
+    }
+  };
+
+  const openChat = async (chat) => {
+    if (!chat) {
+      return;
+    }
+    const chatID = chat.id || `${chat.type}:${chat.peer_id}`;
+    const navigationID = ++state.chatNavigationRequest;
+    const chatKey = messageCacheKey(chat);
+    state.selectedChatID = chatID;
+    const cached = cachedMessagesFresh(state.messageCache.get(chatKey));
+    if (cached) {
+      selectChat(chat, {deferMessages: true});
+      loadMessages("latest", false, {restore: true});
+      return;
+    }
+    selectChat(chat, {deferMessages: true});
+    const restored = await restoreServerConversation(chat);
+    if (navigationID !== state.chatNavigationRequest ||
+        state.selectedChatID !== chatID) {
+      return;
+    }
+    if (restored) {
+      selectChat(chat, {deferMessages: true});
+    }
+    if (accountAvailable() && accountVerified()) {
+      loadMessages(restored ? "latest" : "initial", false, {
+        restore: restored,
+      });
+    } else if (!restored) {
+      showNotice(elements.messagesError, "正在确认真实授权状态，暂不发起 Telegram 请求。");
+    }
+  };
+
+  const loadChats = async (notify = false) => {
+    if (!accountAvailable() && state.account?.status !== "online") {
+      const unavailable = state.account?.status === "error" && !state.account.refresh_deferred;
+      if (unavailable) {
+        markAccountUnavailable(
+          state.account.status_reason || "该账号当前不可用，请重新登录后再查看会话",
+        );
+        return;
+      }
+    }
+    if (!accountVerified()) {
+      return;
+    }
+    if (!accountAvailable()) {
       return;
     }
     elements.chatsLoading?.removeAttribute("hidden");
@@ -1370,14 +2201,20 @@
     try {
       const payload = await requestJSON(`/api/v1/accounts/${encodeURIComponent(accountID)}/chats?limit=100`);
       hideReloginAction();
-      state.chats = Array.isArray(payload?.items) ? payload.items : [];
+      const incomingChats = Array.isArray(payload?.items) ? payload.items : [];
+      const cachedByID = new Map(state.chats.map((chat) => [chat.id, chat]));
+      state.chats = incomingChats.map((chat) => {
+        const cached = cachedByID.get(chat.id);
+        return cached ? {...cached, ...chat, has_avatar: chat.has_avatar || cached.has_avatar} : chat;
+      });
       updateFolderCounts();
       renderChats();
-      if (state.chats.length > 0 && !state.selectedChat) {
-        selectChat(state.chats[0]);
+      if (!state.selectedChat && state.chats.length > 0) {
+        openChat(state.chats[0]);
       } else if (state.selectedChat) {
-        state.selectedChat = state.chats.find((chat) => chat.id === state.selectedChat.id) || state.selectedChat;
-        updateSelectedChatRow();
+        state.selectedChat = state.chats.find((chat) => chat.id === state.selectedChat.id) ||
+          state.selectedChat;
+        openChat(state.selectedChat);
       }
       if (state.query) {
         runSearch();
@@ -1386,16 +2223,23 @@
         showToast("会话已刷新");
       }
     } catch (error) {
-      state.chats = [];
-      state.filteredChats = [];
       updateFolderCounts();
-      renderChats();
-      elements.chatList?.setAttribute("hidden", "");
-      elements.chatsEmpty?.setAttribute("hidden", "");
       if (isUnavailableAccountError(error)) {
         markAccountUnavailable(error.message);
         return;
       }
+      if (state.chats.length > 0) {
+        renderChats();
+        if (state.account?.refresh_deferred) {
+          showToast("Telegram 暂时不可达，已保留缓存会话并在后台重试");
+          return;
+        }
+      }
+      state.chats = [];
+      state.filteredChats = [];
+      renderChats();
+      elements.chatList?.setAttribute("hidden", "");
+      elements.chatsEmpty?.setAttribute("hidden", "");
       showNotice(elements.chatsError, error.message);
       showToast(error.message);
     } finally {
@@ -1421,14 +2265,18 @@
         (!Number.isFinite(verifiedAt) || Date.now() - verifiedAt > 10 * 60 * 1000)
       );
       if (needsVerification) {
-        const refreshed = await requestJSON(
-          `/api/v1/accounts/${encodeURIComponent(accountID)}/refresh`,
-          {method: "POST", body: JSON.stringify({})},
-        );
-        account = refreshed?.item || refreshed || account;
-        const outcome = Array.isArray(refreshed?.outcomes) ? refreshed.outcomes[0] : null;
-        if (outcome?.deferred) {
-          account = {...account, status: "pending", refresh_deferred: true};
+        try {
+          const refreshed = await requestJSON(
+            `/api/v1/accounts/${encodeURIComponent(accountID)}/refresh`,
+            {method: "POST", body: JSON.stringify({})},
+          );
+          account = refreshed?.item || refreshed || account;
+          const outcome = Array.isArray(refreshed?.outcomes) ? refreshed.outcomes[0] : null;
+          if (outcome?.deferred) {
+            account = {...account, refresh_deferred: true};
+          }
+        } catch (error) {
+          account = {...account, refresh_deferred: true, refresh_error: error.message};
         }
         state.account = account;
       }
@@ -1442,23 +2290,13 @@
       const statusLabel = stale
         ? "状态待复核"
         : (account.refresh_deferred
-          ? "暂时无法校验"
+          ? "后台校验暂不可达"
           : (statusLabels[account.status] || account.status));
-      if (elements.accountName) {
-        elements.accountName.textContent = name;
-      }
-      if (elements.accountMeta) {
-        elements.accountMeta.textContent = [
-          account.username ? `@${account.username}` : "",
-          formatPhone(account.phone_number),
-          statusLabel,
-        ].filter(Boolean).join(" · ");
-      }
-      applyAvatar(elements.accountAvatar, name, "tg-avatar-small", currentAvatarURL());
-      elements.accountStatusDot?.classList.toggle("is-offline", !online);
-      if (elements.profileAccount) {
-        elements.profileAccount.textContent = `${name} · ${formatPhone(account.phone_number)}`;
-      }
+      renderAccountSummary({...account, refresh_deferred: account.refresh_deferred});
+      account = {...account, status: online ? "online" : (account.status || "error")};
+      state.account = account;
+      state.accountVerified = online;
+      renderAccountSummary(account);
       if (!online) {
         elements.refreshChats?.setAttribute("disabled", "");
         elements.chatsLoading?.setAttribute("hidden", "");
@@ -1466,14 +2304,14 @@
         elements.chatsEmpty?.removeAttribute("hidden");
         if (elements.chatsEmptyTitle) {
           elements.chatsEmptyTitle.textContent = account.refresh_deferred
-            ? "暂时无法校验"
+            ? "会话暂时无法读取"
             : stale
               ? "账号状态待复核"
               : "账号已掉线";
         }
         if (elements.chatsEmptyCopy) {
           elements.chatsEmptyCopy.textContent = account.refresh_deferred
-            ? "Telegram 暂时不可达，未确认账号在线。请稍后刷新或重新登录。"
+            ? "Telegram 状态复核暂未完成；本地缓存仍可查看，正在尝试同步最新会话。"
             : stale
               ? "最近一次真实校验已过期且尚未复核，请先在账号列表刷新状态，再打开账号 Web。"
               : "请返回账号列表重新登录后再查看会话。";
@@ -1482,13 +2320,16 @@
         showNotice(
           elements.chatsError,
           account.refresh_deferred
-            ? "Telegram 暂时不可达，未发送任何聊天、头像或资料请求。"
+            ? "账号状态复核暂未完成；可先查看已缓存会话，正在后台重试同步。"
             : stale
               ? "最新状态尚未确认，未发送任何聊天、头像或资料请求。"
               : "该账号的 Telegram 授权已失效，未发送任何聊天请求。",
         );
       } else {
         hideReloginAction();
+        if (state.selectedChat) {
+          selectChat(state.selectedChat);
+        }
       }
       return online;
     } catch (error) {
@@ -1532,6 +2373,7 @@
       status: "error",
       status_reason: message,
     };
+    state.accountVerified = false;
     state.chats = [];
     state.filteredChats = [];
     state.messages = [];
@@ -1539,6 +2381,7 @@
     state.selectedChat = null;
     state.searchResults = null;
     state.messagesRequest += 1;
+    state.profileRequest += 1;
     state.searchRequest += 1;
     state.forwardSearchRequest += 1;
     window.clearTimeout(state.searchTimer);
@@ -1579,6 +2422,9 @@
     if (!elements.profilePanel) {
       return;
     }
+    if (!open) {
+      state.profileRequest += 1;
+    }
     elements.profilePanel.hidden = !open;
     root.querySelectorAll('[aria-label="聊天信息"], [aria-label="账号信息"]').forEach((button) => {
       button.setAttribute("aria-expanded", String(open));
@@ -1603,17 +2449,28 @@
       }
       if (state.selectedChat) {
         updateProfile(state.selectedChat);
-        loadProfile({kind: "chat", chat: state.selectedChat});
+        setProfileOpen(true);
+        if (accountVerified()) {
+          loadProfile({kind: "chat", chat: state.selectedChat});
+        }
       } else {
         setProfileOpen(true);
       }
     });
   });
   root.querySelector("[data-account-menu]")?.addEventListener("click", () => {
-    loadProfile({kind: "current"});
+    if (accountVerified()) {
+      loadProfile({kind: "current"});
+    } else {
+      showToast("当前仅展示本地缓存；重新授权后可查看账号资料");
+    }
   });
   elements.accountProfile?.addEventListener("click", () => {
-    loadProfile({kind: "current"});
+    if (accountVerified()) {
+      loadProfile({kind: "current"});
+    } else {
+      showToast("当前仅展示本地缓存；重新授权后可查看账号资料");
+    }
   });
   root.querySelector("[data-close-profile]")?.addEventListener("click", () => setProfileOpen(false));
   elements.profileEdit?.addEventListener("click", openProfileEditor);
@@ -1808,7 +2665,7 @@
     showNotice(elements.deleteError, "");
     const scope = String(new FormData(elements.deleteForm).get("scope") || "me");
     try {
-      await requestJSON(
+      const result = await requestJSON(
         `/api/v1/accounts/${encodeURIComponent(accountID)}/chats/` +
           `${encodeURIComponent(state.selectedChat.type)}/` +
           `${encodeURIComponent(state.selectedChat.peer_id)}/messages/delete`,
@@ -1823,9 +2680,28 @@
       elements.deleteDialog.close();
       setSelectionMode(false);
       renderMessages();
+      cacheCurrentMessages();
       showToast(`已删除 ${deleted.size} 条消息`);
+      if (result?.warning) {
+        showToast(result.warning, 8000);
+      }
     } catch (error) {
-      showNotice(elements.deleteError, error.message);
+      if (isUnavailableAccountError(error)) {
+        elements.deleteDialog?.close();
+        markAccountUnavailable(error.message);
+        return;
+      }
+      const message = error.code === "message_delete_forbidden"
+        ? "Telegram 不允许删除该消息。Login Code 等服务消息不能删除；其他消息可能受保护或当前账号无权限。"
+        : error.code === "message_delete_rejected"
+          ? "Telegram 未接受这次删除，请确认消息仍存在且当前账号有删除权限"
+          : error.code === "message_delete_failed"
+            ? "Telegram 消息删除操作未完成，请稍后重试"
+            : error.message;
+      showNotice(elements.deleteError, message);
+      showToast(message, 8000);
+      elements.deleteError?.scrollIntoView({block: "nearest"});
+      elements.deleteError?.focus?.();
     } finally {
       submit?.removeAttribute("disabled");
     }
@@ -1879,10 +2755,11 @@
   });
 
   elements.refreshChats?.addEventListener("click", () => loadChats(true));
-  elements.loadOlder?.addEventListener("click", () => loadMessages(false));
+  elements.loadOlder?.addEventListener("click", () => loadMessages("older"));
   elements.messageScroll?.addEventListener("scroll", () => {
     hideContextMenu();
     scheduleStickyDate();
+    cacheCurrentMessages();
   }, {passive: true});
   window.addEventListener("resize", () => {
     hideContextMenu();
@@ -1915,9 +2792,13 @@
       showToast(error.message);
     })
     .then(() => loadAccount(true))
-    .then((online) => {
-      if (online) {
-        loadChats();
+    .then((verified) => {
+      if (!verified) {
+        return false;
       }
+      return loadChats().then(() => true);
+    })
+    .catch((error) => {
+      showToast(error.message);
     });
 })();

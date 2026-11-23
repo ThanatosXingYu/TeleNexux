@@ -84,7 +84,12 @@ func mapDialogs(result tg.MessagesDialogsClass, limit int) (ChatPage, error) {
 	return ChatPage{Items: items, Total: total, Limit: limit}, nil
 }
 
-func mapMessages(result tg.MessagesMessagesClass, limit int) (MessagePage, error) {
+func mapMessages(
+	result tg.MessagesMessagesClass,
+	limit int,
+	selfID int64,
+	selfName string,
+) (MessagePage, error) {
 	var (
 		messages []tg.MessageClass
 		users    []tg.UserClass
@@ -110,9 +115,20 @@ func mapMessages(result tg.MessagesMessagesClass, limit int) (MessagePage, error
 			usersByID[user.GetID()] = user
 		}
 	}
+	selfTitle := fallback(selfName, "本人")
+	if user := usersByID[selfID]; selfID > 0 && user != nil {
+		selfTitle = fallback(userDisplayName(user), selfTitle)
+	}
 	sort.SliceStable(messages, func(i, j int) bool {
 		return messages[i].GetID() > messages[j].GetID()
 	})
+	oldestRawID := 0
+	for _, item := range messages {
+		id := item.GetID()
+		if id > 0 && (oldestRawID == 0 || id < oldestRawID) {
+			oldestRawID = id
+		}
+	}
 
 	items := make([]Message, 0, len(messages))
 	for _, item := range messages {
@@ -120,7 +136,18 @@ func mapMessages(result tg.MessagesMessagesClass, limit int) (MessagePage, error
 		case *tg.Message:
 			sender := "未知用户"
 			var senderID int64
-			if from, ok := message.GetFromID(); ok {
+			direction := "incoming"
+			selfMessage := messageOutgoing(
+				message.GetOut(),
+				messagePeer(item),
+				messageFromPeer(message),
+				selfID,
+			)
+			if selfMessage {
+				sender = selfTitle
+				senderID = selfID
+				direction = "outgoing"
+			} else if from, ok := message.GetFromID(); ok {
 				sender = senderName(from, usersByID)
 				if identity, ok := identityFromPeer(from); ok && identity.kind == "user" {
 					senderID = identity.id
@@ -134,23 +161,68 @@ func mapMessages(result tg.MessagesMessagesClass, limit int) (MessagePage, error
 				MediaType: mediaType(message),
 				Media:     mediaReference(message),
 				SentAt:    unixTime(message.GetDate()),
-				Outgoing:  message.GetOut(),
+				Outgoing:  selfMessage,
+				Direction: direction,
 			})
 		case *tg.MessageService:
+			sender := "系统"
+			var senderID int64
+			direction := "incoming"
+			selfMessage := messageOutgoing(
+				message.GetOut(),
+				messagePeer(item),
+				messageFromPeer(message),
+				selfID,
+			)
+			if selfMessage {
+				sender = selfTitle
+				senderID = selfID
+				direction = "outgoing"
+			}
 			items = append(items, Message{
-				ID:       message.GetID(),
-				Sender:   "系统",
-				Text:     "服务消息",
-				SentAt:   unixTime(message.GetDate()),
-				Outgoing: message.GetOut(),
+				ID:        message.GetID(),
+				Sender:    sender,
+				SenderID:  senderID,
+				Text:      "服务消息",
+				SentAt:    unixTime(message.GetDate()),
+				Outgoing:  selfMessage,
+				Direction: direction,
+				Service:   true,
 			})
 		}
 	}
 	page := MessagePage{Items: items, Total: total, Limit: limit}
-	if len(items) == limit && len(items) > 0 {
-		page.NextBeforeID = items[len(items)-1].ID
+	// The next request starts at the oldest returned ID with add_offset=-1.
+	// Telegram only treats offset_id as inclusive when add_offset is negative,
+	// so the frontend must deduplicate that boundary.
+	if len(messages) == limit && oldestRawID > 0 {
+		page.NextBeforeID = oldestRawID
 	}
 	return page, nil
+}
+
+// Telegram Web uses the fromId identity only for the Saved Messages/self-chat
+// case. For every other peer the server's out flag is authoritative.
+func messageOutgoing(
+	out bool,
+	peer tg.PeerClass,
+	from tg.PeerClass,
+	selfID int64,
+) bool {
+	if selfID <= 0 || peer == nil {
+		return out
+	}
+	peerIdentity, peerOK := identityFromPeer(peer)
+	if !peerOK || peerIdentity.kind != "user" || peerIdentity.id != selfID {
+		return out
+	}
+	fromIdentity, fromOK := identityFromPeer(from)
+	if !fromOK && !out {
+		// Some legacy Saved Messages rows omit from_id. The peer itself still
+		// establishes the self-chat; do not hide these messages from the owner.
+		return true
+	}
+	return fromOK && fromIdentity.kind == "user" && fromIdentity.id == selfID
 }
 
 func resolveInputPeer(
@@ -209,6 +281,19 @@ func messagePeer(message tg.MessageClass) tg.PeerClass {
 	case *tg.MessageEmpty:
 		peer, _ := value.GetPeerID()
 		return peer
+	default:
+		return nil
+	}
+}
+
+func messageFromPeer(message tg.MessageClass) tg.PeerClass {
+	switch value := message.(type) {
+	case *tg.Message:
+		from, _ := value.GetFromID()
+		return from
+	case *tg.MessageService:
+		from, _ := value.GetFromID()
+		return from
 	default:
 		return nil
 	}
@@ -324,19 +409,32 @@ func mediaType(message *tg.Message) string {
 	if !ok {
 		return ""
 	}
-	name := fmt.Sprintf("%T", media)
-	switch {
-	case strings.Contains(name, "Photo"):
-		return "图片"
-	case strings.Contains(name, "Document"):
+	switch value := media.(type) {
+	case *tg.MessageMediaPhoto:
+		if photo, ok := value.GetPhoto(); ok {
+			if item, ok := photo.(*tg.Photo); ok {
+				if _, _, size := photoDimensions(item.GetSizes()); size > 0 {
+					return "图片"
+				}
+			}
+		}
+		return "照片"
+	case *tg.MessageMediaDocument:
+		if document, ok := value.GetDocument(); ok {
+			if item, ok := document.(*tg.Document); ok {
+				if kind := documentMediaKind(item); kind.Type != "" {
+					return kind.Type
+				}
+			}
+		}
 		return "文件"
-	case strings.Contains(name, "Geo"):
+	case *tg.MessageMediaGeo, *tg.MessageMediaGeoLive:
 		return "位置"
-	case strings.Contains(name, "Contact"):
+	case *tg.MessageMediaContact:
 		return "联系人"
-	case strings.Contains(name, "Poll"):
+	case *tg.MessageMediaPoll:
 		return "投票"
-	case strings.Contains(name, "WebPage"):
+	case *tg.MessageMediaWebPage:
 		return "链接预览"
 	default:
 		return "媒体消息"
@@ -365,20 +463,17 @@ func mediaReference(message *tg.Message) *MediaReference {
 		reference.DCID = item.GetDCID()
 		reference.AccessHash = item.GetAccessHash()
 		reference.FileReference = append([]byte(nil), item.GetFileReference()...)
-		reference.Width, reference.Height, reference.Size = photoDimensions(item.GetSizes())
+		reference.MimeType = "image/jpeg"
+		sizes := item.GetSizes()
+		reference.Width, reference.Height, reference.Size = photoDimensions(sizes)
+		reference.Visual = hasRasterPhotoSize(sizes)
+		if !reference.Spoiler {
+			reference.ThumbSize = photoPreviewSize(sizes, mediaPreviewWidth)
+			reference.Preview = reference.ThumbSize != "" || reference.Visual
+		}
 	case *tg.MessageMediaDocument:
 		reference.Kind = "document"
 		reference.Spoiler = value.Spoiler
-		reference.Video = value.Video
-		reference.Voice = value.Voice
-		reference.Round = value.Round
-		if value.Voice {
-			reference.Type = "语音"
-		} else if value.Round {
-			reference.Type = "视频消息"
-		} else if value.Video {
-			reference.Type = "视频"
-		}
 		document, ok := value.GetDocument()
 		if !ok {
 			return reference
@@ -393,12 +488,29 @@ func mediaReference(message *tg.Message) *MediaReference {
 		reference.FileReference = append([]byte(nil), item.GetFileReference()...)
 		reference.MimeType = item.GetMimeType()
 		reference.Size = item.GetSize()
-		for _, attribute := range item.GetAttributes() {
-			if file, ok := attribute.(*tg.DocumentAttributeFilename); ok {
-				reference.FileName = file.GetFileName()
-				break
-			}
+		kind := documentMediaKind(item)
+		reference.Kind = fallback(kind.Kind, "document")
+		reference.Type = fallback(kind.Type, "文件")
+		reference.Visual = kind.Visual
+		reference.Playable = kind.Video || kind.Voice
+		if thumbs, ok := item.GetThumbs(); ok && !reference.Spoiler {
+			reference.ThumbSize = documentPreviewSize(thumbs, mediaPreviewWidth)
 		}
+		// Telegram thumbnails are raster images even when the document itself is
+		// a video, animation, sticker, or PDF. The download response is still
+		// checked by magic bytes before it is served to the browser.
+		reference.Preview = reference.ThumbSize != "" ||
+			(reference.Kind == "image" &&
+				safePreviewMIME(reference.MimeType) &&
+				reference.Size > 0 &&
+				reference.Size <= maxMediaBytes)
+		reference.FileName = kind.FileName
+		reference.Width = kind.Width
+		reference.Height = kind.Height
+		reference.Duration = kind.Duration
+		reference.Video = kind.Video
+		reference.Voice = kind.Voice
+		reference.Round = kind.Round
 	case *tg.MessageMediaGeo:
 		reference.Kind = "geo"
 	case *tg.MessageMediaContact:
@@ -411,6 +523,132 @@ func mediaReference(message *tg.Message) *MediaReference {
 		reference.Kind = "other"
 	}
 	return reference
+}
+
+type documentKind struct {
+	Kind     string
+	Type     string
+	FileName string
+	Width    int
+	Height   int
+	Duration int
+	Visual   bool
+	Video    bool
+	Voice    bool
+	Round    bool
+}
+
+func documentMediaKind(document *tg.Document) documentKind {
+	kind := documentKind{}
+	mimeType := strings.ToLower(strings.TrimSpace(document.GetMimeType()))
+	for _, raw := range document.GetAttributes() {
+		switch value := raw.(type) {
+		case *tg.DocumentAttributeSticker:
+			kind.Kind = "sticker"
+			kind.Type = "贴纸"
+			kind.Visual = true
+		case *tg.DocumentAttributeAnimated:
+			if kind.Kind == "" || kind.Kind == "image" {
+				kind.Kind = "animation"
+				kind.Type = "动图"
+				kind.Visual = true
+			}
+		case *tg.DocumentAttributeVideo:
+			kind.Video = true
+			kind.Visual = true
+			kind.Width = value.GetW()
+			kind.Height = value.GetH()
+			kind.Duration = int(value.GetDuration() + 0.5)
+			kind.Round = value.GetRoundMessage()
+			if kind.Round {
+				kind.Kind = "video_message"
+				kind.Type = "视频消息"
+			} else if kind.Kind != "animation" {
+				kind.Kind = "video"
+				kind.Type = "视频"
+			}
+		case *tg.DocumentAttributeAudio:
+			kind.Voice = value.GetVoice()
+			kind.Duration = value.GetDuration()
+			if kind.Voice {
+				kind.Kind = "voice"
+				kind.Type = "语音"
+			} else {
+				kind.Kind = "audio"
+				kind.Type = "音频"
+			}
+		case *tg.DocumentAttributeImageSize:
+			kind.Width = value.GetW()
+			kind.Height = value.GetH()
+			if kind.Kind == "" {
+				kind.Kind = "image"
+				kind.Type = "图片"
+				kind.Visual = true
+			}
+		case *tg.DocumentAttributeFilename:
+			kind.FileName = strings.TrimSpace(value.GetFileName())
+		}
+	}
+	if kind.Kind == "" {
+		switch {
+		case strings.HasPrefix(mimeType, "image/"):
+			kind.Kind = "image"
+			kind.Type = "图片"
+			kind.Visual = true
+		case strings.HasPrefix(mimeType, "video/"):
+			kind.Kind = "video"
+			kind.Type = "视频"
+			kind.Visual = true
+			kind.Video = true
+		case strings.HasPrefix(mimeType, "audio/"):
+			kind.Kind = "audio"
+			kind.Type = "音频"
+		default:
+			kind.Kind = "document"
+			kind.Type = "文件"
+		}
+	}
+	if kind.FileName == "" {
+		kind.FileName = genericDocumentName(document)
+	}
+	return kind
+}
+
+func genericDocumentName(document *tg.Document) string {
+	extension := strings.ToLower(fileExtension(document.GetMimeType()))
+	if extension == "" {
+		extension = ".bin"
+	}
+	return "附件" + extension
+}
+
+func fileExtension(mimeType string) string {
+	switch strings.ToLower(strings.TrimSpace(mimeType)) {
+	case "application/pdf":
+		return ".pdf"
+	case "application/zip":
+		return ".zip"
+	case "text/plain":
+		return ".txt"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/png":
+		return ".png"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	case "video/mp4":
+		return ".mp4"
+	case "video/webm":
+		return ".webm"
+	case "audio/ogg":
+		return ".ogg"
+	case "audio/mpeg", "audio/mp3":
+		return ".mp3"
+	default:
+		return ""
+	}
 }
 
 func photoDimensions(sizes []tg.PhotoSizeClass) (width, height int, size int64) {
@@ -437,6 +675,60 @@ func photoDimensions(sizes []tg.PhotoSizeClass) (width, height int, size int64) 
 		}
 	}
 	return width, height, size
+}
+
+func photoPreviewSize(sizes []tg.PhotoSizeClass, preferredWidth int) string {
+	type candidate struct {
+		kind  string
+		width int
+	}
+	items := make([]candidate, 0, len(sizes))
+	for _, raw := range sizes {
+		switch value := raw.(type) {
+		case *tg.PhotoSize:
+			if value.GetType() != "" && value.GetW() > 0 {
+				items = append(items, candidate{kind: value.GetType(), width: value.GetW()})
+			}
+		case *tg.PhotoSizeProgressive:
+			if value.GetType() != "" && value.GetW() > 0 {
+				items = append(items, candidate{kind: value.GetType(), width: value.GetW()})
+			}
+		case *tg.PhotoCachedSize:
+			if value.GetType() != "" && value.GetW() > 0 {
+				items = append(items, candidate{kind: value.GetType(), width: value.GetW()})
+			}
+		case *tg.PhotoStrippedSize:
+			if value.GetType() != "" {
+				items = append(items, candidate{kind: value.GetType(), width: 1})
+			}
+		}
+	}
+	if len(items) == 0 {
+		return ""
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		return items[i].width < items[j].width
+	})
+	for _, item := range items {
+		if item.width >= preferredWidth {
+			return item.kind
+		}
+	}
+	return items[len(items)-1].kind
+}
+
+func hasRasterPhotoSize(sizes []tg.PhotoSizeClass) bool {
+	for _, raw := range sizes {
+		switch raw.(type) {
+		case *tg.PhotoSize, *tg.PhotoCachedSize, *tg.PhotoSizeProgressive:
+			return true
+		}
+	}
+	return false
+}
+
+func documentPreviewSize(thumbs []tg.PhotoSizeClass, preferredWidth int) string {
+	return photoPreviewSize(thumbs, preferredWidth)
 }
 
 func unixTime(seconds int) time.Time {

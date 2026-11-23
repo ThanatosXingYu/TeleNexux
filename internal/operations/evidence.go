@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const EvidenceSchemaVersion = 3
+const EvidenceSchemaVersion = 4
 
 var ErrBatchConflict = errors.New("ingestion batch ID conflicts with different content")
 
@@ -330,13 +330,19 @@ func (s *Service) ingestMessageTx(
 	message MessageRecord,
 	now time.Time,
 ) (*EvidenceEvent, int, error) {
-	contentHash := messageContentHash(message)
+	contentHash := messageContentHash(message, EvidenceSchemaVersion)
 	latest, exists, err := latestEvidence(ctx, tx, message)
 	if err != nil {
 		return nil, 0, err
 	}
-	if exists && latest.contentHash == contentHash {
-		return nil, 0, nil
+	if exists {
+		previousContentHash := messageContentHash(
+			message,
+			min(latest.schema, EvidenceSchemaVersion),
+		)
+		if latest.contentHash == previousContentHash || latest.contentHash == contentHash {
+			return nil, 0, nil
+		}
 	}
 	eventType := "message"
 	version := 1
@@ -367,6 +373,7 @@ func (s *Service) ingestMessageTx(
 type latestEvidenceRecord struct {
 	version     int
 	contentHash string
+	schema      int
 }
 
 func latestEvidence(
@@ -376,7 +383,7 @@ func latestEvidence(
 ) (latestEvidenceRecord, bool, error) {
 	var latest latestEvidenceRecord
 	err := tx.QueryRowContext(ctx, `
-SELECT version, content_sha256
+SELECT version, content_sha256, schema_version
 FROM evidence_events
 WHERE account_id = ? AND peer_type = ? AND peer_id = ? AND message_id = ?
 ORDER BY version DESC
@@ -385,7 +392,7 @@ LIMIT 1`,
 		message.PeerType,
 		message.PeerID,
 		message.MessageID,
-	).Scan(&latest.version, &latest.contentHash)
+	).Scan(&latest.version, &latest.contentHash, &latest.schema)
 	if errors.Is(err, sql.ErrNoRows) {
 		return latestEvidenceRecord{}, false, nil
 	}
@@ -505,6 +512,24 @@ INSERT OR IGNORE INTO indexed_messages (
 	}
 	inserted = int(affected)
 	if inserted == 0 {
+		var tombstoned int
+		if err := tx.QueryRowContext(ctx, `
+SELECT CASE WHEN deleted_at = '' THEN 0 ELSE 1 END
+FROM indexed_messages
+WHERE account_id = ? AND peer_type = ? AND peer_id = ? AND message_id = ?`,
+			message.AccountID,
+			message.PeerType,
+			message.PeerID,
+			message.MessageID,
+		).Scan(&tombstoned); err != nil {
+			return 0, fmt.Errorf("read message tombstone: %w", err)
+		}
+		if tombstoned != 0 {
+			// Re-observing a server message must not resurrect a local tombstone.
+			// The append-only evidence event above retains the original content,
+			// while normal message search and monitoring stay hidden.
+			return 0, nil
+		}
 		if _, err := tx.ExecContext(ctx, `
 UPDATE indexed_messages
 SET peer_title = ?, sender = ?, text = ?, sent_at = ?, indexed_at = ?,
@@ -869,6 +894,68 @@ func (s *Service) RecordDeletion(
 	return batchID, nil
 }
 
+func (s *Service) DeletedMessageIDs(
+	ctx context.Context,
+	accountID int64,
+	peerType string,
+	peerID int64,
+	messageIDs []int,
+) (map[int]struct{}, error) {
+	deleted := make(map[int]struct{})
+	if s == nil || len(messageIDs) == 0 {
+		return deleted, nil
+	}
+	if accountID <= 0 || peerID <= 0 {
+		return nil, errors.New("deleted message lookup requires account and peer IDs")
+	}
+	peerType = strings.ToLower(strings.TrimSpace(peerType))
+	if peerType != "user" && peerType != "chat" && peerType != "channel" {
+		return nil, errors.New("peer type must be user, chat, or channel")
+	}
+	unique := make([]int, 0, len(messageIDs))
+	seen := make(map[int]struct{}, len(messageIDs))
+	for _, messageID := range messageIDs {
+		if messageID <= 0 {
+			continue
+		}
+		if _, duplicate := seen[messageID]; duplicate {
+			continue
+		}
+		seen[messageID] = struct{}{}
+		unique = append(unique, messageID)
+	}
+	if len(unique) == 0 {
+		return deleted, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(unique)), ",")
+	args := make([]any, 0, len(unique)+3)
+	args = append(args, accountID, peerType, peerID)
+	for _, messageID := range unique {
+		args = append(args, messageID)
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT message_id
+FROM indexed_messages
+WHERE account_id = ? AND peer_type = ? AND peer_id = ?
+	AND deleted_at <> ''
+	AND message_id IN (`+placeholders+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list locally deleted messages: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var messageID int
+		if err := rows.Scan(&messageID); err != nil {
+			return nil, fmt.Errorf("scan locally deleted message: %w", err)
+		}
+		deleted[messageID] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate locally deleted messages: %w", err)
+	}
+	return deleted, nil
+}
+
 func (s *Service) recordDeletionEventTx(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -936,7 +1023,7 @@ INSERT INTO evidence_events (
 	if err != nil {
 		return false, fmt.Errorf("append deletion evidence: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `
+	result, err := tx.ExecContext(ctx, `
 UPDATE indexed_messages
 SET latest_event_id = ?, content_hash = ?, schema_version = ?,
 	deleted_at = ?, updated_at = ?
@@ -950,8 +1037,34 @@ WHERE account_id = ? AND peer_type = ? AND peer_id = ? AND message_id = ?`,
 		peerType,
 		peerID,
 		messageID,
-	); err != nil {
+	)
+	if err != nil {
 		return false, fmt.Errorf("tombstone message projection: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("check message tombstone: %w", err)
+	}
+	if affected == 0 {
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO indexed_messages (
+	account_id, peer_type, peer_id, peer_title, message_id, sender, text,
+	sent_at, indexed_at, latest_event_id, content_hash, schema_version,
+	deleted_at, updated_at
+) VALUES (?, ?, ?, '', ?, '', '', '', ?, ?, ?, ?, ?, ?)`,
+			accountID,
+			peerType,
+			peerID,
+			messageID,
+			now.Format(time.RFC3339Nano),
+			eventID,
+			contentHash,
+			EvidenceSchemaVersion,
+			now.Format(time.RFC3339Nano),
+			now.Format(time.RFC3339Nano),
+		); err != nil {
+			return false, fmt.Errorf("persist message tombstone without projection: %w", err)
+		}
 	}
 	return true, nil
 }
@@ -1153,6 +1266,11 @@ func normalizeBatchFields(input IngestBatchInput) (IngestBatchInput, error) {
 	input.Source = strings.TrimSpace(input.Source)
 	input.PeerType = strings.TrimSpace(input.PeerType)
 	input.PeerTitle = strings.TrimSpace(input.PeerTitle)
+	for index := range input.Messages {
+		input.Messages[index].Direction = normalizeMessageDirection(
+			input.Messages[index].Direction,
+		)
+	}
 	if input.Source == "" {
 		input.Source = "unknown"
 	}
@@ -1229,8 +1347,12 @@ func batchPayloadHash(input IngestBatchInput) string {
 	return sha256Hex(string(value))
 }
 
-func messageContentHash(message MessageRecord) string {
-	return sha256Hex(strings.Join([]string{
+func messageContentHash(message MessageRecord, schemaVersion int) string {
+	parts := make([]string, 0, 13)
+	if schemaVersion >= 4 {
+		parts = append(parts, normalizeMessageDirection(message.Direction))
+	}
+	return sha256Hex(strings.Join(append(parts,
 		message.Sender,
 		message.Text,
 		message.MediaType,
@@ -1242,7 +1364,16 @@ func messageContentHash(message MessageRecord) string {
 		fmt.Sprintf("%d", message.Media.Width),
 		fmt.Sprintf("%d", message.Media.Height),
 		message.SentAt.UTC().Format(time.RFC3339Nano),
-	}, "\x00"))
+	), "\x00"))
+}
+
+func normalizeMessageDirection(direction string) string {
+	switch strings.ToLower(strings.TrimSpace(direction)) {
+	case "outgoing", "incoming":
+		return strings.ToLower(strings.TrimSpace(direction))
+	default:
+		return "unknown"
+	}
 }
 
 func mediaEvidence(message MessageRecord) map[string]any {
@@ -1338,6 +1469,7 @@ type rawEvidenceMessage struct {
 	PeerTitle string      `json:"peer_title"`
 	MessageID int         `json:"message_id"`
 	Sender    string      `json:"sender"`
+	Direction string      `json:"direction"`
 	Text      string      `json:"text"`
 	MediaType string      `json:"media_type,omitempty"`
 	Media     MediaRecord `json:"media"`
@@ -1355,6 +1487,7 @@ func evidenceRawMessage(message MessageRecord) rawEvidenceMessage {
 		PeerTitle: message.PeerTitle,
 		MessageID: message.MessageID,
 		Sender:    message.Sender,
+		Direction: normalizeMessageDirection(message.Direction),
 		Text:      message.Text,
 		MediaType: message.MediaType,
 		Media:     media,

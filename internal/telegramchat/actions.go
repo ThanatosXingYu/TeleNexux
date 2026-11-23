@@ -16,15 +16,22 @@ import (
 
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/downloader"
+	"github.com/gotd/td/telegram/thumbnail"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 )
 
 const (
-	peerCacheTTL     = time.Hour
-	avatarCacheTTL   = 15 * time.Minute
-	maxAvatarBytes   = 5 << 20
-	avatarThumbWidth = 160
-	maxMessageAction = 100
+	peerCacheTTL      = time.Hour
+	avatarCacheTTL    = 15 * time.Minute
+	maxAvatarBytes    = 5 << 20
+	avatarThumbWidth  = 160
+	mediaCacheTTL     = 15 * time.Minute
+	mediaCacheEntries = 64
+	mediaCacheBytes   = 128 << 20
+	maxMediaBytes     = 5 << 20
+	mediaPreviewWidth = 640
+	maxMessageAction  = 100
 )
 
 var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9_]{5,32}$`)
@@ -35,16 +42,25 @@ var (
 )
 
 type Profile struct {
-	ID          int64  `json:"id"`
-	Type        string `json:"type"`
-	PhoneNumber string `json:"phone_number,omitempty"`
-	Username    string `json:"username"`
-	DisplayName string `json:"display_name"`
-	FirstName   string `json:"first_name,omitempty"`
-	LastName    string `json:"last_name,omitempty"`
-	Bio         string `json:"bio"`
-	CanEdit     bool   `json:"can_edit"`
-	HasAvatar   bool   `json:"has_avatar"`
+	ID          int64         `json:"id"`
+	Type        string        `json:"type"`
+	PhoneNumber string        `json:"phone_number,omitempty"`
+	Username    string        `json:"username"`
+	DisplayName string        `json:"display_name"`
+	FirstName   string        `json:"first_name,omitempty"`
+	LastName    string        `json:"last_name,omitempty"`
+	Bio         string        `json:"bio"`
+	CanEdit     bool          `json:"can_edit"`
+	HasAvatar   bool          `json:"has_avatar"`
+	IsSelf      bool          `json:"is_self,omitempty"`
+	Presence    *UserPresence `json:"presence,omitempty"`
+}
+
+type UserPresence struct {
+	State             string     `json:"state"`
+	LastSeenAt        *time.Time `json:"last_seen_at,omitempty"`
+	OnlineUntil       *time.Time `json:"online_until,omitempty"`
+	PrivacyRestricted bool       `json:"privacy_restricted,omitempty"`
 }
 
 type UpdateProfileInput struct {
@@ -67,6 +83,11 @@ type cachedPeer struct {
 
 type cachedAvatar struct {
 	avatar    Avatar
+	expiresAt time.Time
+}
+
+type cachedMediaPreview struct {
+	preview   MediaPreview
 	expiresAt time.Time
 }
 
@@ -267,16 +288,15 @@ func (s *Service) ChatProfile(
 			return err
 		}
 		switch value := peer.(type) {
+		case *tg.InputPeerSelf:
+			current, err := selfProfile(ctx, client, &tg.InputUserSelf{})
+			if err != nil {
+				return err
+			}
+			profile = current
 		case *tg.InputPeerUser:
-			var userInput tg.InputUserClass = userInputPeer(value)
 			if peerID == accountID {
-				userInput = &tg.InputUserSelf{}
-				current, err := selfProfile(ctx, client, userInput)
-				if err != nil {
-					return err
-				}
-				profile = current
-				return nil
+				return ErrPeerNotFound
 			}
 			current, err := userProfile(ctx, client.API(), userInputPeer(value))
 			if err != nil {
@@ -371,6 +391,82 @@ func (s *Service) Avatar(
 	return avatar, nil
 }
 
+func (s *Service) MediaPreview(
+	ctx context.Context,
+	accountID int64,
+	peerType string,
+	peerID int64,
+	messageID int,
+) (MediaPreview, error) {
+	if s == nil {
+		return MediaPreview{}, ErrNotConfigured
+	}
+	if peerID <= 0 || messageID <= 0 {
+		return MediaPreview{}, ErrNoMediaPreview
+	}
+	cacheKey := fmt.Sprintf("%d:%s:%d:%d", accountID, peerType, peerID, messageID)
+	var preview MediaPreview
+	err := s.withClient(ctx, accountID, func(ctx context.Context, client *telegram.Client) error {
+		peer, err := s.resolveInputPeer(ctx, client.API(), accountID, peerType, peerID)
+		if err != nil {
+			return err
+		}
+		message, err := loadMessage(ctx, client.API(), peer, accountID, messageID)
+		if err != nil {
+			return err
+		}
+		media, ok := message.GetMedia()
+		if !ok {
+			return ErrNoMediaPreview
+		}
+		if mediaSpoiler(media) {
+			s.deleteMediaPreview(cacheKey)
+			return ErrNoMediaPreview
+		}
+		if cached, ok := s.readMediaPreview(cacheKey, time.Now()); ok {
+			preview = cached
+			return nil
+		}
+		location, err := mediaThumbnailLocation(media)
+		if err != nil {
+			return err
+		}
+		if data, ok, inlineErr := inlineThumbnail(media, location); inlineErr != nil {
+			return inlineErr
+		} else if ok {
+			preview, err = newMediaPreview(data)
+			return err
+		}
+		var output limitedBuffer
+		output.limit = maxMediaBytes
+		if _, err := downloader.NewDownloader().Download(client.API(), location).Stream(ctx, &output); err != nil {
+			return fmt.Errorf("download Telegram media preview: %w", err)
+		}
+		parsed, err := newMediaPreview(output.Bytes())
+		if err != nil {
+			return err
+		}
+		preview = parsed
+		return nil
+	})
+	if err != nil {
+		return MediaPreview{}, err
+	}
+	s.writeMediaPreview(cacheKey, preview, time.Now())
+	return preview, nil
+}
+
+func mediaSpoiler(media tg.MessageMediaClass) bool {
+	switch value := media.(type) {
+	case *tg.MessageMediaPhoto:
+		return value.GetSpoiler()
+	case *tg.MessageMediaDocument:
+		return value.GetSpoiler()
+	default:
+		return false
+	}
+}
+
 func (s *Service) DeleteMessages(
 	ctx context.Context,
 	accountID int64,
@@ -386,35 +482,50 @@ func (s *Service) DeleteMessages(
 	if s == nil {
 		return ErrNotConfigured
 	}
-	return s.withClient(ctx, accountID, func(ctx context.Context, client *telegram.Client) error {
+	err = s.withClient(ctx, accountID, func(ctx context.Context, client *telegram.Client) error {
 		peer, err := s.resolveInputPeer(ctx, client.API(), accountID, peerType, peerID)
 		if err != nil {
-			return err
+			return classifyDeleteError(err)
 		}
-		if revoke {
-			channel, isChannel := peer.(*tg.InputPeerChannel)
-			if !isChannel {
-				_, err = client.API().MessagesDeleteMessages(ctx, &tg.MessagesDeleteMessagesRequest{
-					Revoke: true,
-					ID:     ids,
-				})
-				return err
-			}
-			_, err = client.API().ChannelsDeleteMessages(ctx, &tg.ChannelsDeleteMessagesRequest{
-				Channel: &tg.InputChannel{
-					ChannelID:  channel.ChannelID,
-					AccessHash: channel.AccessHash,
-				},
-				ID: ids,
-			})
-			return err
+		if _, isChannel := peer.(*tg.InputPeerChannel); isChannel && !revoke {
+			return fmt.Errorf(
+				"%w: Telegram channels do not support deleting only the current account's copy",
+				ErrInvalidInput,
+			)
 		}
-		_, err = client.API().MessagesDeleteMessages(ctx, &tg.MessagesDeleteMessagesRequest{
-			Revoke: false,
-			ID:     ids,
-		})
-		return err
+		if err := deleteMessagesByID(ctx, client.API(), peer, ids, revoke); err != nil {
+			return classifyDeleteError(err)
+		}
+		s.RemoveCachedMessages(accountID, peerType, peerID, ids)
+		// Telegram decides whether the selected messages may be deleted. A
+		// preliminary read can reject protected service messages and prevents
+		// the actual deletion request from ever reaching the server.
+		return nil
 	})
+	return err
+}
+
+func deleteMessagesByID(
+	ctx context.Context,
+	api *tg.Client,
+	peer tg.InputPeerClass,
+	ids []int,
+	revoke bool,
+) error {
+	if channel, isChannel := peer.(*tg.InputPeerChannel); isChannel {
+		result, err := api.ChannelsDeleteMessages(ctx, &tg.ChannelsDeleteMessagesRequest{
+			Channel: &tg.InputChannel{
+				ChannelID:  channel.ChannelID,
+				AccessHash: channel.AccessHash,
+			},
+			ID: ids,
+		})
+		return classifyDeleteResult(err, result)
+	}
+	request := &tg.MessagesDeleteMessagesRequest{ID: ids}
+	request.SetRevoke(revoke)
+	result, err := api.MessagesDeleteMessages(ctx, request)
+	return classifyDeleteResult(err, result)
 }
 
 func (s *Service) ForwardMessages(
@@ -474,6 +585,11 @@ func (s *Service) resolveInputPeer(
 	if cached, ok := s.readPeer(accountID, peerType, peerID, time.Now()); ok {
 		return cached, nil
 	}
+	if peerType == "user" && peerID == accountID {
+		peer := &tg.InputPeerSelf{}
+		s.cachePeer(accountID, peerType, peerID, peer, time.Now())
+		return peer, nil
+	}
 	result, err := api.MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{
 		OffsetPeer: &tg.InputPeerEmpty{},
 		Limit:      100,
@@ -481,23 +597,8 @@ func (s *Service) resolveInputPeer(
 	if err != nil {
 		return nil, err
 	}
-	var chats []tg.ChatClass
-	var users []tg.UserClass
-	switch value := result.(type) {
-	case *tg.MessagesDialogs:
-		chats, users = value.Chats, value.Users
-	case *tg.MessagesDialogsSlice:
-		chats, users = value.Chats, value.Users
-	default:
-		return nil, ErrPeerNotFound
-	}
 	now := time.Now()
-	s.cachePeerLists(accountID, users, chats, now)
-	if peerType == "user" && peerID == accountID {
-		peer := &tg.InputPeerUser{UserID: accountID}
-		s.cachePeer(accountID, peerType, peerID, peer, now)
-		return peer, nil
-	}
+	s.cacheDialogsResult(accountID, result, now)
 	if peer, ok := s.readPeer(accountID, peerType, peerID, now); ok {
 		return peer, nil
 	}
@@ -532,7 +633,11 @@ func (s *Service) cachePeerLists(
 ) {
 	for _, item := range users {
 		if user, ok := item.(*tg.User); ok {
-			s.cachePeer(accountID, "user", user.GetID(), user.AsInputPeer(), now)
+			var peer tg.InputPeerClass = user.AsInputPeer()
+			if user.GetSelf() && user.GetID() == accountID {
+				peer = &tg.InputPeerSelf{}
+			}
+			s.cachePeer(accountID, "user", user.GetID(), peer, now)
 		}
 	}
 	for _, item := range chats {
@@ -592,6 +697,76 @@ func (s *Service) readAvatar(key string, now time.Time) (Avatar, bool) {
 	return cached.avatar, true
 }
 
+func (s *Service) writeMediaPreview(key string, preview MediaPreview, now time.Time) {
+	s.mediaMu.Lock()
+	defer s.mediaMu.Unlock()
+	s.evictExpiredMediaPreviews(now)
+	preview.Data = append([]byte(nil), preview.Data...)
+	for len(s.media) >= mediaCacheEntries || s.mediaPreviewBytes()+len(preview.Data) > mediaCacheBytes {
+		if !evictOldestMediaPreview(s.media) {
+			break
+		}
+	}
+	s.media[key] = cachedMediaPreview{
+		preview:   preview,
+		expiresAt: now.Add(mediaCacheTTL),
+	}
+}
+
+func (s *Service) readMediaPreview(key string, now time.Time) (MediaPreview, bool) {
+	s.mediaMu.Lock()
+	defer s.mediaMu.Unlock()
+	cached, ok := s.media[key]
+	if !ok || !now.Before(cached.expiresAt) {
+		if ok {
+			delete(s.media, key)
+		}
+		return MediaPreview{}, false
+	}
+	cached.preview.Data = append([]byte(nil), cached.preview.Data...)
+	return cached.preview, true
+}
+
+func (s *Service) deleteMediaPreview(key string) {
+	s.mediaMu.Lock()
+	delete(s.media, key)
+	s.mediaMu.Unlock()
+}
+
+func (s *Service) evictExpiredMediaPreviews(now time.Time) {
+	for key, cached := range s.media {
+		if !now.Before(cached.expiresAt) {
+			delete(s.media, key)
+		}
+	}
+}
+
+func (s *Service) mediaPreviewBytes() int {
+	total := 0
+	for _, cached := range s.media {
+		total += len(cached.preview.Data)
+	}
+	return total
+}
+
+func evictOldestMediaPreview(cache map[string]cachedMediaPreview) bool {
+	var (
+		oldestKey   string
+		oldestEntry cachedMediaPreview
+	)
+	for key, cached := range cache {
+		if oldestKey == "" || cached.expiresAt.Before(oldestEntry.expiresAt) {
+			oldestKey = key
+			oldestEntry = cached
+		}
+	}
+	if oldestKey == "" {
+		return false
+	}
+	delete(cache, oldestKey)
+	return true
+}
+
 func peerCacheKey(accountID int64, peerType string, peerID int64) string {
 	return fmt.Sprintf("%d:%s:%d", accountID, peerType, peerID)
 }
@@ -602,6 +777,149 @@ func channelInputPeer(channel *tg.Channel) *tg.InputPeerChannel {
 		ChannelID:  channel.GetID(),
 		AccessHash: accessHash,
 	}
+}
+
+func loadMessage(
+	ctx context.Context,
+	api *tg.Client,
+	peer tg.InputPeerClass,
+	accountID int64,
+	messageID int,
+) (*tg.Message, error) {
+	messages, err := loadMessagesByID(ctx, api, peer, []int{messageID})
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range messages {
+		switch message := item.(type) {
+		case *tg.Message:
+			if message.GetID() != messageID {
+				continue
+			}
+			if !messageMatchesPeer(message, peer, accountID) {
+				return nil, ErrPeerNotFound
+			}
+			return message, nil
+		case *tg.MessageEmpty:
+			if message.GetID() == messageID {
+				return nil, ErrPeerNotFound
+			}
+		}
+	}
+	return nil, ErrPeerNotFound
+}
+
+func loadMessagesByID(
+	ctx context.Context,
+	api *tg.Client,
+	peer tg.InputPeerClass,
+	ids []int,
+) ([]tg.MessageClass, error) {
+	input := make([]tg.InputMessageClass, 0, len(ids))
+	for _, id := range ids {
+		input = append(input, &tg.InputMessageID{ID: id})
+	}
+	var result tg.MessagesMessagesClass
+	var err error
+	if channel, ok := peer.(*tg.InputPeerChannel); ok {
+		result, err = api.ChannelsGetMessages(ctx, &tg.ChannelsGetMessagesRequest{
+			Channel: &tg.InputChannel{
+				ChannelID:  channel.ChannelID,
+				AccessHash: channel.AccessHash,
+			},
+			ID: input,
+		})
+	} else {
+		result, err = api.MessagesGetMessages(ctx, input)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load Telegram message: %w", err)
+	}
+	switch value := result.(type) {
+	case *tg.MessagesMessages:
+		return value.Messages, nil
+	case *tg.MessagesMessagesSlice:
+		return value.Messages, nil
+	case *tg.MessagesChannelMessages:
+		return value.Messages, nil
+	default:
+		return nil, fmt.Errorf("%w: unsupported message response %T", ErrTelegram, result)
+	}
+}
+
+func peerMatches(actual tg.PeerClass, expected tg.InputPeerClass, selfID int64) bool {
+	identity, ok := identityFromPeer(actual)
+	if !ok {
+		return false
+	}
+	switch value := expected.(type) {
+	case *tg.InputPeerSelf:
+		return selfID > 0 && identity.kind == "user" && identity.id == selfID
+	case *tg.InputPeerUser:
+		return identity.kind == "user" && identity.id == value.UserID
+	case *tg.InputPeerChat:
+		return identity.kind == "chat" && identity.id == value.ChatID
+	case *tg.InputPeerChannel:
+		return identity.kind == "channel" && identity.id == value.ChannelID
+	default:
+		return false
+	}
+}
+
+func messageMatchesPeer(message tg.MessageClass, peer tg.InputPeerClass, selfID int64) bool {
+	return peerMatches(messagePeer(message), peer, selfID)
+}
+
+func classifyDeleteError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrDeleteForbidden) ||
+		errors.Is(err, ErrDeleteRejected) ||
+		errors.Is(err, ErrDeleteFailed) ||
+		errors.Is(err, ErrFloodWait) ||
+		errors.Is(err, ErrTimeout) ||
+		errors.Is(err, ErrNotConfigured) ||
+		errors.Is(err, ErrSessionMissing) ||
+		errors.Is(err, ErrSessionInvalid) ||
+		errors.Is(err, ErrPeerNotFound) ||
+		errors.Is(err, ErrInvalidInput) {
+		return err
+	}
+	if tgerr.Is(err, tg.ErrMessageDeleteForbidden) ||
+		tgerr.Is(err, "SELF_DELETE_RESTRICTED") {
+		return fmt.Errorf("%w: %v", ErrDeleteForbidden, err)
+	}
+	if tgerr.Is(err, "CHANNEL_INVALID") ||
+		tgerr.Is(err, "CHANNEL_PRIVATE") ||
+		tgerr.Is(err, "USER_BANNED_IN_CHANNEL") {
+		return fmt.Errorf("%w: %v", ErrPeerNotFound, err)
+	}
+	if tgerr.Is(err, tg.ErrMessageIDInvalid) ||
+		tgerr.Is(err, "MSG_ID_INVALID") ||
+		tgerr.Is(err, tg.ErrChatAdminRequired) {
+		return fmt.Errorf("%w: %v", ErrDeleteRejected, err)
+	}
+	if _, ok := tgerr.AsFloodWait(err); ok {
+		return err
+	}
+	if errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		tgerr.Is(err, tg.ErrTimeout) ||
+		isInvalidSessionError(err) {
+		return err
+	}
+	return fmt.Errorf("%w: %v", ErrDeleteFailed, err)
+}
+
+func classifyDeleteResult(err error, result *tg.MessagesAffectedMessages) error {
+	if err != nil {
+		return classifyDeleteError(err)
+	}
+	// Telegram can legitimately return an empty affected-messages result when the
+	// requested messages were already removed. Treat a successful RPC as
+	// idempotent success and do not require a positive Pts count.
+	return nil
 }
 
 func userInputPeer(user *tg.InputPeerUser) *tg.InputUser {
@@ -641,6 +959,7 @@ func selfProfile(
 		Bio:         about,
 		CanEdit:     true,
 		HasAvatar:   photo != nil,
+		IsSelf:      true,
 	}, nil
 }
 
@@ -670,6 +989,7 @@ func userProfile(
 	phone, _ := user.GetPhone()
 	about, _ := result.FullUser.GetAbout()
 	photo := bestPhoto(result.FullUser.ProfilePhoto, result.FullUser.FallbackPhoto)
+	status, _ := user.GetStatus()
 	return Profile{
 		ID:          user.GetID(),
 		Type:        "user",
@@ -680,7 +1000,46 @@ func userProfile(
 		LastName:    lastName,
 		Bio:         about,
 		HasAvatar:   photo != nil,
+		Presence:    userPresence(status),
 	}, nil
+}
+
+func userPresence(status tg.UserStatusClass) *UserPresence {
+	switch value := status.(type) {
+	case *tg.UserStatusOnline:
+		presence := &UserPresence{State: "online"}
+		if value.GetExpires() > 0 {
+			until := unixTime(value.GetExpires())
+			presence.OnlineUntil = &until
+		}
+		return presence
+	case *tg.UserStatusOffline:
+		presence := &UserPresence{State: "offline"}
+		if value.GetWasOnline() > 0 {
+			lastSeen := unixTime(value.GetWasOnline())
+			presence.LastSeenAt = &lastSeen
+		}
+		return presence
+	case *tg.UserStatusRecently:
+		return &UserPresence{
+			State:             "recently",
+			PrivacyRestricted: value.GetByMe(),
+		}
+	case *tg.UserStatusLastWeek:
+		return &UserPresence{
+			State:             "last_week",
+			PrivacyRestricted: value.GetByMe(),
+		}
+	case *tg.UserStatusLastMonth:
+		return &UserPresence{
+			State:             "last_month",
+			PrivacyRestricted: value.GetByMe(),
+		}
+	case *tg.UserStatusEmpty:
+		return &UserPresence{State: "hidden"}
+	default:
+		return nil
+	}
 }
 
 type fullPeerDetails struct {
@@ -821,12 +1180,209 @@ func avatarLocation(photo *tg.Photo) (*tg.InputPhotoFileLocation, error) {
 	}, nil
 }
 
+func mediaThumbnailLocation(media tg.MessageMediaClass) (tg.InputFileLocationClass, error) {
+	switch value := media.(type) {
+	case *tg.MessageMediaPhoto:
+		raw, ok := value.GetPhoto()
+		if !ok {
+			return nil, ErrNoMediaPreview
+		}
+		photo, ok := raw.(*tg.Photo)
+		if !ok {
+			return nil, ErrNoMediaPreview
+		}
+		location, err := photoThumbnailLocation(photo)
+		if err != nil {
+			return nil, err
+		}
+		return location, nil
+	case *tg.MessageMediaDocument:
+		raw, ok := value.GetDocument()
+		if !ok {
+			return nil, ErrNoMediaPreview
+		}
+		document, ok := raw.(*tg.Document)
+		if !ok {
+			return nil, ErrNoMediaPreview
+		}
+		location, err := documentPreviewLocation(document)
+		if err != nil {
+			return nil, err
+		}
+		return location, nil
+	}
+	return nil, ErrNoMediaPreview
+}
+
+func documentPreviewLocation(document *tg.Document) (tg.InputFileLocationClass, error) {
+	kind := documentMediaKind(document)
+	if thumbs, hasThumbs := document.GetThumbs(); hasThumbs {
+		if thumb := documentPreviewSize(thumbs, mediaPreviewWidth); thumb != "" {
+			return &tg.InputDocumentFileLocation{
+				ID:            document.GetID(),
+				AccessHash:    document.GetAccessHash(),
+				FileReference: document.GetFileReference(),
+				ThumbSize:     thumb,
+			}, nil
+		}
+	}
+	if kind.Kind == "image" &&
+		safePreviewMIME(document.GetMimeType()) &&
+		document.GetSize() > 0 &&
+		document.GetSize() <= maxMediaBytes {
+		return document.AsInputDocumentFileLocation(), nil
+	}
+	return nil, ErrNoMediaPreview
+}
+
+func inlineThumbnail(
+	media tg.MessageMediaClass,
+	location tg.InputFileLocationClass,
+) ([]byte, bool, error) {
+	var (
+		thumbSize string
+		sizes     []tg.PhotoSizeClass
+	)
+	switch expected := location.(type) {
+	case *tg.InputPhotoFileLocation:
+		thumbSize = expected.GetThumbSize()
+		photoMedia, ok := media.(*tg.MessageMediaPhoto)
+		if !ok {
+			return nil, false, nil
+		}
+		rawPhoto, ok := photoMedia.GetPhoto()
+		if !ok {
+			return nil, false, nil
+		}
+		photo, ok := rawPhoto.(*tg.Photo)
+		if !ok {
+			return nil, false, nil
+		}
+		sizes = photo.GetSizes()
+	case *tg.InputDocumentFileLocation:
+		thumbSize = expected.GetThumbSize()
+		documentMedia, ok := media.(*tg.MessageMediaDocument)
+		if !ok {
+			return nil, false, nil
+		}
+		rawDocument, ok := documentMedia.GetDocument()
+		if !ok {
+			return nil, false, nil
+		}
+		document, ok := rawDocument.(*tg.Document)
+		if !ok {
+			return nil, false, nil
+		}
+		sizes, _ = document.GetThumbs()
+	default:
+		return nil, false, nil
+	}
+	for _, raw := range sizes {
+		switch size := raw.(type) {
+		case *tg.PhotoCachedSize:
+			if size.GetType() != thumbSize || len(size.GetBytes()) == 0 {
+				continue
+			}
+			return append([]byte(nil), size.GetBytes()...), true, nil
+		case *tg.PhotoStrippedSize:
+			if size.GetType() != thumbSize || len(size.GetBytes()) == 0 {
+				continue
+			}
+			data, err := thumbnail.Expand(size.GetBytes())
+			if err != nil {
+				return nil, false, fmt.Errorf("expand Telegram stripped thumbnail: %w", err)
+			}
+			return data, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+func photoThumbnailLocation(photo *tg.Photo) (*tg.InputPhotoFileLocation, error) {
+	thumbSize := photoPreviewSize(photo.GetSizes(), mediaPreviewWidth)
+	if thumbSize == "" {
+		return nil, ErrNoMediaPreview
+	}
+	return &tg.InputPhotoFileLocation{
+		ID:            photo.GetID(),
+		AccessHash:    photo.GetAccessHash(),
+		FileReference: photo.GetFileReference(),
+		ThumbSize:     thumbSize,
+	}, nil
+}
+
+func safePreviewDocument(document *tg.Document) bool {
+	return safePreviewMIME(document.GetMimeType())
+}
+
+func safePreviewMIME(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "image/jpeg", "image/png", "image/webp", "image/gif":
+		return true
+	default:
+		return false
+	}
+}
+
+func newMediaPreview(data []byte) (MediaPreview, error) {
+	if len(data) == 0 {
+		return MediaPreview{}, ErrNoMediaPreview
+	}
+	if len(data) > maxMediaBytes {
+		return MediaPreview{}, fmt.Errorf("%w: preview exceeds size limit", ErrNoMediaPreview)
+	}
+	if !completeRasterImage(data) {
+		return MediaPreview{}, fmt.Errorf("%w: Telegram returned an incomplete image", ErrNoMediaPreview)
+	}
+	contentType, ok := safePreviewContentType(data)
+	if !ok {
+		return MediaPreview{}, fmt.Errorf("%w: Telegram returned an unsupported preview type", ErrNoMediaPreview)
+	}
+	return MediaPreview{
+		Data:        append([]byte(nil), data...),
+		ContentType: contentType,
+	}, nil
+}
+
+func safePreviewContentType(data []byte) (string, bool) {
+	contentType := http.DetectContentType(data)
+	switch contentType {
+	case "image/jpeg", "image/png", "image/webp", "image/gif":
+		return contentType, true
+	default:
+		return "", false
+	}
+}
+
+func completeRasterImage(data []byte) bool {
+	if len(data) < 16 {
+		return false
+	}
+	if bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) {
+		return bytes.HasSuffix(data, []byte("IEND\xaeB`\x82"))
+	}
+	if bytes.HasPrefix(data, []byte("\xff\xd8\xff")) {
+		return bytes.HasSuffix(data, []byte("\xff\xd9"))
+	}
+	if bytes.HasPrefix(data, []byte("GIF87a")) || bytes.HasPrefix(data, []byte("GIF89a")) {
+		return bytes.HasSuffix(data, []byte{0x3b})
+	}
+	return bytes.HasPrefix(data, []byte("RIFF")) &&
+		string(data[8:12]) == "WEBP" &&
+		int64(binary.LittleEndian.Uint32(data[4:8]))+8 == int64(len(data))
+}
+
 func newAvatar(data []byte) (Avatar, error) {
 	if len(data) == 0 {
 		return Avatar{}, ErrNoAvatar
 	}
+	if !completeRasterImage(data) {
+		return Avatar{}, fmt.Errorf("%w: Telegram returned an incomplete image", ErrNoAvatar)
+	}
 	contentType := http.DetectContentType(data)
-	if !strings.HasPrefix(contentType, "image/") {
+	switch contentType {
+	case "image/jpeg", "image/png", "image/webp", "image/gif":
+	default:
 		return Avatar{}, fmt.Errorf("%w: Telegram returned a non-image payload", ErrTelegram)
 	}
 	return Avatar{
@@ -905,7 +1461,7 @@ type limitedBuffer struct {
 
 func (b *limitedBuffer) Write(data []byte) (int, error) {
 	if b.Buffer.Len()+len(data) > b.limit {
-		return 0, errors.New("Telegram avatar exceeds size limit")
+		return 0, errors.New("Telegram media exceeds size limit")
 	}
 	return b.Buffer.Write(data)
 }

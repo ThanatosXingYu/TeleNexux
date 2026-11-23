@@ -141,8 +141,19 @@ func TestIngestBatchTracksMessageVersionsAndDeletion(t *testing.T) {
 		strings.Contains(string(events[1].Raw), "access_hash") {
 		t.Fatalf("raw evidence retained media locator: %s", events[1].Raw)
 	}
-	if events[1].SchemaVersion != 3 {
-		t.Fatalf("evidence schema version = %d, want 3", events[1].SchemaVersion)
+	var raw map[string]any
+	if err := json.Unmarshal(events[1].Raw, &raw); err != nil {
+		t.Fatalf("decode raw evidence: %v", err)
+	}
+	if raw["direction"] != "unknown" {
+		t.Fatalf("raw evidence direction = %#v, want unknown", raw["direction"])
+	}
+	if events[1].SchemaVersion != EvidenceSchemaVersion {
+		t.Fatalf(
+			"evidence schema version = %d, want %d",
+			events[1].SchemaVersion,
+			EvidenceSchemaVersion,
+		)
 	}
 
 	if _, err := service.RecordDeletion(ctx, 7, "chat", 42, []int{101}, "test"); err != nil {
@@ -165,6 +176,108 @@ WHERE account_id = 7 AND peer_type = 'chat' AND peer_id = 42 AND message_id = 10
 	}
 	if deletedAt == "" {
 		t.Fatal("message projection was not tombstoned")
+	}
+	if _, _, err := service.IngestMessages(ctx, []MessageRecord{{
+		AccountID: 7,
+		PeerType:  "chat",
+		PeerID:    42,
+		PeerTitle: "Operations",
+		MessageID: 101,
+		Sender:    "Alice",
+		Text:      "re-observed message",
+		SentAt:    now,
+	}}); err != nil {
+		t.Fatalf("re-ingest tombstoned message: %v", err)
+	}
+	if err := service.db.QueryRowContext(ctx, `
+SELECT deleted_at
+FROM indexed_messages
+WHERE account_id = 7 AND peer_type = 'chat' AND peer_id = 42 AND message_id = 101`,
+	).Scan(&deletedAt); err != nil {
+		t.Fatalf("read message tombstone after re-ingest: %v", err)
+	}
+	if deletedAt == "" {
+		t.Fatal("re-observing a message resurrected its tombstone")
+	}
+	deleted, err := service.DeletedMessageIDs(
+		ctx, 7, "chat", 42, []int{100, 101, 101, 0},
+	)
+	if err != nil {
+		t.Fatalf("DeletedMessageIDs() error = %v", err)
+	}
+	if _, ok := deleted[101]; !ok || len(deleted) != 1 {
+		t.Fatalf("locally deleted message IDs = %v, want only 101", deleted)
+	}
+	otherPeer, err := service.DeletedMessageIDs(
+		ctx, 7, "user", 42, []int{101},
+	)
+	if err != nil {
+		t.Fatalf("DeletedMessageIDs() for other peer error = %v", err)
+	}
+	if len(otherPeer) != 0 {
+		t.Fatalf("deleted IDs leaked across peer scope: %v", otherPeer)
+	}
+}
+
+func TestRecordDeletionPersistsTombstoneWithoutExistingProjection(t *testing.T) {
+	ctx := context.Background()
+	service := newTestService(t)
+	now := time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+
+	if _, err := service.RecordDeletion(
+		ctx, 7, "user", 42, []int{391, 392, 392, 0}, "test",
+	); err != nil {
+		t.Fatalf("RecordDeletion() error = %v", err)
+	}
+
+	deleted, err := service.DeletedMessageIDs(
+		ctx, 7, "user", 42, []int{391, 392, 393, 392},
+	)
+	if err != nil {
+		t.Fatalf("DeletedMessageIDs() error = %v", err)
+	}
+	if len(deleted) != 2 {
+		t.Fatalf("deleted message IDs = %v, want 391 and 392", deleted)
+	}
+	for _, messageID := range []int{391, 392} {
+		if _, ok := deleted[messageID]; !ok {
+			t.Fatalf("deleted message %d was not persisted", messageID)
+		}
+	}
+
+	otherPeer, err := service.DeletedMessageIDs(
+		ctx, 7, "user", 43, []int{391, 392},
+	)
+	if err != nil {
+		t.Fatalf("DeletedMessageIDs() for other peer error = %v", err)
+	}
+	if len(otherPeer) != 0 {
+		t.Fatalf("deleted IDs leaked across peer scope: %v", otherPeer)
+	}
+
+	otherAccount, err := service.DeletedMessageIDs(
+		ctx, 8, "user", 42, []int{391, 392},
+	)
+	if err != nil {
+		t.Fatalf("DeletedMessageIDs() for other account error = %v", err)
+	}
+	if len(otherAccount) != 0 {
+		t.Fatalf("deleted IDs leaked across account scope: %v", otherAccount)
+	}
+
+	for _, messageID := range []int{391, 392} {
+		events, err := service.ListEvidenceEvents(
+			ctx, 7, "user", 42, messageID, 10,
+		)
+		if err != nil {
+			t.Fatalf("ListEvidenceEvents(%d) error = %v", messageID, err)
+		}
+		if len(events) != 1 ||
+			events[0].EventType != "delete" ||
+			events[0].SchemaVersion != EvidenceSchemaVersion {
+			t.Fatalf("deletion evidence for %d = %+v", messageID, events)
+		}
 	}
 }
 
@@ -672,6 +785,84 @@ SELECT COUNT(1) FROM evidence_events WHERE batch_id = 'batch-retry'`).Scan(
 	input.Messages[0].Text = "different content"
 	if _, err := service.IngestBatch(ctx, input); !errors.Is(err, ErrBatchConflict) {
 		t.Fatalf("conflicting IngestBatch() error = %v, want ErrBatchConflict", err)
+	}
+}
+
+func TestIngestBatchAcceptsSchemaThreeReplayWithoutDirectionAsEdit(t *testing.T) {
+	ctx := context.Background()
+	service := newTestService(t)
+	now := time.Date(2026, 11, 20, 14, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+	message := MessageRecord{
+		AccountID: 7,
+		PeerType:  "chat",
+		PeerID:    42,
+		PeerTitle: "Operations",
+		MessageID: 101,
+		Sender:    "Alice",
+		Text:      "deploy status",
+		SentAt:    now,
+	}
+	legacyHash := messageContentHash(message, 3)
+	if _, err := service.db.ExecContext(ctx, `
+INSERT INTO ingestion_batches (
+	batch_id, source, account_id, peer_type, peer_id, status, started_at,
+	finished_at, event_count, inserted_count, payload_sha256
+) VALUES (?, ?, ?, ?, ?, 'completed', ?, ?, 1, 1, ?)`,
+		"legacy-schema-batch",
+		"scheduler",
+		message.AccountID,
+		message.PeerType,
+		message.PeerID,
+		now.Format(time.RFC3339Nano),
+		now.Format(time.RFC3339Nano),
+		batchPayloadHash(IngestBatchInput{
+			BatchID:   "legacy-schema-batch",
+			Source:    "scheduler",
+			AccountID: message.AccountID,
+			PeerType:  message.PeerType,
+			PeerID:    message.PeerID,
+			PeerTitle: message.PeerTitle,
+			Messages:  []MessageRecord{message},
+		}),
+	); err != nil {
+		t.Fatalf("seed legacy batch: %v", err)
+	}
+	if _, err := service.db.ExecContext(ctx, `
+INSERT INTO evidence_events (
+	event_id, batch_id, account_id, peer_type, peer_id, peer_title, message_id,
+	event_type, version, sender, text, sent_at, observed_at, content_sha256,
+	schema_version
+) VALUES (?, ?, ?, ?, ?, ?, ?, 'message', 1, ?, ?, ?, ?, ?, 3)`,
+		"legacy-schema-event",
+		"legacy-schema-batch",
+		message.AccountID,
+		message.PeerType,
+		message.PeerID,
+		message.PeerTitle,
+		message.MessageID,
+		message.Sender,
+		message.Text,
+		now.Format(time.RFC3339Nano),
+		now.Format(time.RFC3339Nano),
+		legacyHash,
+	); err != nil {
+		t.Fatalf("seed legacy event: %v", err)
+	}
+
+	result, err := service.IngestBatch(ctx, IngestBatchInput{
+		Source:    "scheduler",
+		AccountID: message.AccountID,
+		PeerType:  message.PeerType,
+		PeerID:    message.PeerID,
+		PeerTitle: message.PeerTitle,
+		Messages:  []MessageRecord{message},
+	})
+	if err != nil {
+		t.Fatalf("schema replay IngestBatch() error = %v", err)
+	}
+	if result.Events != 0 {
+		t.Fatalf("schema replay produced %d duplicate events, want 0", result.Events)
 	}
 }
 

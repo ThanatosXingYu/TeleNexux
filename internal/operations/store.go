@@ -1871,6 +1871,7 @@ type MessageRecord struct {
 	PeerTitle string
 	MessageID int
 	Sender    string
+	Direction string
 	Text      string
 	MediaType string
 	Media     MediaRecord
