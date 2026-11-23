@@ -381,6 +381,8 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", a.health)
 	mux.HandleFunc("GET /login", a.web.ServeHTTP)
 	mux.HandleFunc("GET /api/v1/auth/session", a.authSession)
+	mux.HandleFunc("GET /api/v1/auth/access",
+		a.requireAPIPermission(auth.PermissionSettingsRead, a.authAccess))
 	mux.HandleFunc("POST /api/v1/auth/setup", a.setupAdministrator)
 	mux.HandleFunc("POST /api/v1/auth/login", a.loginAdministrator)
 	mux.HandleFunc("POST /api/v1/auth/logout",
@@ -1885,6 +1887,12 @@ type authUsersResponse struct {
 	Permissions []string    `json:"permissions,omitempty"`
 }
 
+type authAccessResponse struct {
+	CurrentRole       string                      `json:"current_role"`
+	Roles             []auth.RoleAccess           `json:"roles"`
+	PermissionCatalog []auth.PermissionDescriptor `json:"permission_catalog"`
+}
+
 type accountRefreshResult struct {
 	item account.Account
 	err  error
@@ -1927,6 +1935,19 @@ func (a *API) authSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+func (a *API) authAccess(w http.ResponseWriter, r *http.Request) {
+	principal, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "authentication_required", "请先登录管理台")
+		return
+	}
+	writeJSON(w, http.StatusOK, authAccessResponse{
+		CurrentRole:       principal.Role,
+		Roles:             auth.RoleAccessMatrix(),
+		PermissionCatalog: auth.PermissionCatalog(),
+	})
 }
 
 func (a *API) setupAdministrator(w http.ResponseWriter, r *http.Request) {

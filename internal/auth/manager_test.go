@@ -157,6 +157,63 @@ func TestPermissionsReturnsStableRoleCapabilities(t *testing.T) {
 	}
 }
 
+func TestRoleAccessMatrixMatchesAuthorization(t *testing.T) {
+	roles := RoleAccessMatrix()
+	if len(roles) != 3 {
+		t.Fatalf("RoleAccessMatrix() roles = %d, want 3", len(roles))
+	}
+	seenRoles := make(map[string]struct{}, len(roles))
+	for _, role := range roles {
+		if _, duplicate := seenRoles[role.ID]; duplicate {
+			t.Fatalf("duplicate role %q in matrix", role.ID)
+		}
+		seenRoles[role.ID] = struct{}{}
+		if role.Label == "" || role.Scope == "" {
+			t.Fatalf("role %q has incomplete display metadata: %+v", role.ID, role)
+		}
+		if !slices.IsSorted(role.Permissions) {
+			t.Fatalf("role %q permissions are not sorted: %v", role.ID, role.Permissions)
+		}
+		for _, permission := range role.Permissions {
+			if !CanAccess(role.ID, permission) {
+				t.Fatalf("role %q lists denied permission %q", role.ID, permission)
+			}
+		}
+		for permission := range knownPermissions {
+			_, granted := slices.BinarySearch(role.Permissions, permission)
+			if granted != CanAccess(role.ID, permission) {
+				t.Fatalf(
+					"role %q permission %q catalog=%t CanAccess=%t",
+					role.ID,
+					permission,
+					granted,
+					CanAccess(role.ID, permission),
+				)
+			}
+		}
+	}
+}
+
+func TestPermissionCatalogCoversKnownPermissions(t *testing.T) {
+	catalog := PermissionCatalog()
+	if len(catalog) != len(knownPermissions) {
+		t.Fatalf("catalog entries = %d, want %d", len(catalog), len(knownPermissions))
+	}
+	seen := make(map[string]struct{}, len(catalog))
+	for _, item := range catalog {
+		if _, duplicate := seen[item.ID]; duplicate {
+			t.Fatalf("duplicate permission %q in catalog", item.ID)
+		}
+		seen[item.ID] = struct{}{}
+		if item.Label == "" {
+			t.Fatalf("permission %q has no display label", item.ID)
+		}
+	}
+	if len(seen) != len(knownPermissions) {
+		t.Fatalf("catalog permissions = %d, want %d", len(seen), len(knownPermissions))
+	}
+}
+
 func TestManagerCreatesScopedSession(t *testing.T) {
 	manager, err := NewTestManager("operator", "strong-password-123")
 	if err != nil {

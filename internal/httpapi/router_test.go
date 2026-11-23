@@ -1031,6 +1031,60 @@ func TestAuthSessionReportsRolePermissions(t *testing.T) {
 	}
 }
 
+func TestAuthAccessReportsCompleteRoleMatrix(t *testing.T) {
+	manager, err := auth.NewTestManager("viewer", "strong-password-123")
+	if err != nil {
+		t.Fatalf("NewTestManager() error = %v", err)
+	}
+	if _, err := manager.CreateUser("reader", "strong-password-456", auth.RoleViewer); err != nil {
+		t.Fatalf("CreateUser(viewer) error = %v", err)
+	}
+	token, _, err := manager.CreateUserSession("reader", auth.RoleViewer)
+	if err != nil {
+		t.Fatalf("CreateUserSession(viewer) error = %v", err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/auth/access", nil)
+	request.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+	recorder := httptest.NewRecorder()
+	newRawTestHandler(t, manager).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", recorder.Code, recorder.Body.String())
+	}
+	var payload authAccessResponse
+	if err := json.NewDecoder(recorder.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode access response: %v", err)
+	}
+	if payload.CurrentRole != auth.RoleViewer {
+		t.Fatalf("current role = %q, want viewer", payload.CurrentRole)
+	}
+	if len(payload.Roles) != 3 || len(payload.PermissionCatalog) == 0 {
+		t.Fatalf("access response = %+v", payload)
+	}
+	for _, role := range payload.Roles {
+		if role.Label == "" || role.Scope == "" || len(role.Permissions) == 0 {
+			t.Fatalf("role %q has incomplete matrix: %+v", role.ID, role)
+		}
+		for _, permission := range role.Permissions {
+			if !auth.CanAccess(role.ID, permission) {
+				t.Fatalf("role %q lists denied permission %q", role.ID, permission)
+			}
+		}
+	}
+}
+
+func TestAuthAccessRequiresAuthentication(t *testing.T) {
+	manager, err := auth.NewTestManager("admin", "strong-password-123")
+	if err != nil {
+		t.Fatalf("NewTestManager() error = %v", err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/auth/access", nil)
+	recorder := httptest.NewRecorder()
+	newRawTestHandler(t, manager).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401; body: %s", recorder.Code, recorder.Body.String())
+	}
+}
+
 func TestViewerLoginCreatesViewerSession(t *testing.T) {
 	manager, err := auth.NewTestManager("owner", "strong-password-123")
 	if err != nil {

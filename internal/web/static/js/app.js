@@ -3315,28 +3315,6 @@
       viewer: "只读查看者",
     };
 
-    const roleScopes = {
-      administrator: "全部资源；可维护用户、配置、留存、审计与调查",
-      operator: "账号、会话、监控与调查；不能修改用户、留存或读取审计",
-      viewer: "只读查看账号、监控、消息、报表与调查",
-    };
-    const permissionLabels = {
-      "audit:read": "读取操作审计",
-      "case:read": "读取调查案件",
-      "case:write": "创建和修改调查案件，处置关联线索",
-      "chat:operate": "转发和删除 Telegram 消息",
-      "chat:read": "读取账号会话和消息",
-      "account:write": "维护账号与重新授权",
-      "message:write": "删除消息和重建全文索引",
-      "monitor:operate": "处理告警和重试通知",
-      "monitor:write": "修改监控规则与任务",
-      "retention:read": "读取法律保留",
-      "retention:write": "修改法律保留",
-      "settings:read": "读取系统配置",
-      "settings:write": "修改系统运行配置",
-      "user:read": "读取本地用户和角色",
-      "user:write": "维护本地用户和角色",
-    };
     const auditActionLabels = {
       DELETE: "删除",
       PATCH: "修改",
@@ -3357,49 +3335,48 @@
       user: "本地用户",
     };
 
-    const renderAccessRoles = (session) => {
+    const renderAccessRoles = (payload) => {
       if (!accessRoles) {
         return;
       }
-      const currentRole = String(session?.role || "");
-      const currentPermissions = Array.isArray(session?.permissions)
-        ? new Set(session.permissions)
-        : new Set();
-      accessRoles.replaceChildren(...Object.entries(roleLabels).map(([role, label]) => {
+      const currentRole = String(payload?.current_role || "");
+      const roles = Array.isArray(payload?.roles) ? payload.roles : [];
+      const catalog = new Map(
+        (Array.isArray(payload?.permission_catalog) ? payload.permission_catalog : [])
+          .filter((item) => typeof item?.id === "string")
+          .map((item) => [item.id, String(item.label || item.id)]),
+      );
+      accessRoles.replaceChildren(...roles.map((role) => {
+        const roleID = String(role?.id || "");
         const card = element("article", "access-role-card");
         const heading = element("div", "access-role-heading");
         heading.append(
-          element("strong", "", label),
+          element("strong", "", role?.label || roleLabels[roleID] || roleID),
           element(
             "span",
-            role === currentRole ? "badge badge-blue" : "badge badge-neutral",
-            role === currentRole ? "当前角色" : role,
+            roleID === currentRole ? "badge badge-blue" : "badge badge-neutral",
+            roleID === currentRole ? "当前角色" : roleID,
           ),
         );
         card.append(
           heading,
-          element("p", "", roleScopes[role] || "服务端未授予额外资源范围。"),
+          element("p", "", role?.scope || "服务端未授予额外资源范围。"),
         );
-        const granted = Object.entries(permissionLabels)
-          .filter(([permission]) => (
-            role === currentRole ? currentPermissions.has(permission) : false
-          ))
-          .map(([, label]) => label);
-        if (role === currentRole) {
-          card.append(element(
-            "small",
-            "",
-            granted.length ? `当前可执行：${granted.join("、")}` : "当前角色没有敏感操作权限。",
-          ));
-        }
+        const granted = (Array.isArray(role?.permissions) ? role.permissions : [])
+          .map((permission) => catalog.get(permission) || permission);
+        card.append(element(
+          "small",
+          "",
+          granted.length ? `可执行：${granted.join("、")}` : "当前角色没有敏感操作权限。",
+        ));
         return card;
       }));
       showNotice(
         accessNotice,
         currentRole
-          ? `当前登录角色：${roleLabels[currentRole] || currentRole}。权限以服务端会话为准。`
+          ? `当前登录角色：${roleLabels[currentRole] || currentRole}。权限矩阵以服务端配置为准。`
           : "无法读取当前登录角色。",
-        !currentRole,
+        !currentRole || roles.length === 0,
       );
     };
 
@@ -3793,8 +3770,10 @@
           settingsTabs.find((button) => button.classList.contains("active"))
             ?.dataset.settingsTab || "basic",
         );
-        renderAccessRoles(session);
       })
+      .catch((error) => showNotice(accessNotice, error.message, true));
+    requestJSON("/api/v1/auth/access")
+      .then(renderAccessRoles)
       .catch((error) => showNotice(accessNotice, error.message, true));
     loadAccessAudit();
   }

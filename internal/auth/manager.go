@@ -103,6 +103,64 @@ var knownPermissions = map[string]struct{}{
 	PermissionUserWrite:      {},
 }
 
+type RoleAccess struct {
+	ID          string   `json:"id"`
+	Label       string   `json:"label"`
+	Scope       string   `json:"scope"`
+	Permissions []string `json:"permissions"`
+}
+
+type PermissionDescriptor struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+var supportedRoles = []RoleAccess{
+	{
+		ID:    RoleAdministrator,
+		Label: "管理员",
+		Scope: "全部资源；可维护用户、配置、留存、审计与调查",
+	},
+	{
+		ID:    RoleOperator,
+		Label: "操作员",
+		Scope: "账号、会话、监控与调查；不能修改用户、留存或读取审计",
+	},
+	{
+		ID:    RoleViewer,
+		Label: "只读查看者",
+		Scope: "只读查看账号、监控、消息、报表与调查",
+	},
+}
+
+var permissionLabels = map[string]string{
+	PermissionSession:        "维持登录会话",
+	PermissionHealthRead:     "读取服务健康状态",
+	PermissionAuditRead:      "读取操作审计",
+	PermissionCaseRead:       "读取调查案件",
+	PermissionCaseWrite:      "创建和修改调查案件",
+	PermissionDashboardRead:  "读取工作台",
+	PermissionGroupRead:      "读取账号分组",
+	PermissionGroupWrite:     "维护账号分组",
+	PermissionAccountRead:    "读取账号",
+	PermissionAccountWrite:   "维护账号与重新授权",
+	PermissionChatRead:       "读取账号会话和消息",
+	PermissionChatOperate:    "转发和删除 Telegram 消息",
+	PermissionMonitorRead:    "读取监控规则与告警",
+	PermissionMonitorWrite:   "修改监控规则",
+	PermissionMonitorOperate: "处理告警和重试通知",
+	PermissionMessageRead:    "读取消息索引和关联线索",
+	PermissionMessageWrite:   "清理消息和重建全文索引",
+	PermissionReportRead:     "读取数据报表",
+	PermissionRetentionRead:  "读取留存与法律保留",
+	PermissionRetentionWrite: "修改留存与法律保留",
+	PermissionSettingsRead:   "读取系统配置",
+	PermissionSettingsWrite:  "修改系统运行配置",
+	PermissionTelegramAuth:   "登录 Telegram 账号",
+	PermissionUserRead:       "读取本地用户和角色",
+	PermissionUserWrite:      "维护本地用户和角色",
+}
+
 // Permissions returns the permissions granted to a supported local role.
 func Permissions(role string) []string {
 	permissions := make([]string, 0, len(knownPermissions))
@@ -113,6 +171,29 @@ func Permissions(role string) []string {
 	}
 	sort.Strings(permissions)
 	return permissions
+}
+
+func RoleAccessMatrix() []RoleAccess {
+	roles := make([]RoleAccess, 0, len(supportedRoles))
+	for _, role := range supportedRoles {
+		role.Permissions = Permissions(role.ID)
+		roles = append(roles, role)
+	}
+	return roles
+}
+
+func PermissionCatalog() []PermissionDescriptor {
+	items := make([]PermissionDescriptor, 0, len(knownPermissions))
+	for permission := range knownPermissions {
+		items = append(items, PermissionDescriptor{
+			ID:    permission,
+			Label: permissionLabels[permission],
+		})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].ID < items[j].ID
+	})
+	return items
 }
 
 type storedUser struct {
