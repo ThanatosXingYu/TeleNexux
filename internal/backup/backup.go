@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	FormatVersion = 3
+	FormatVersion = 4
 	maxManifest   = 1 << 20
 )
 
@@ -49,6 +49,33 @@ var v2RequiredTables = []string{
 	"retention_destructions",
 }
 
+var v3RequiredTables = []string{
+	"accounts",
+	"account_destructions",
+	"account_group_members",
+	"account_groups",
+	"audit_events",
+	"case_events",
+	"case_references",
+	"cases",
+	"evidence_events",
+	"indexed_messages",
+	"indexed_messages_fts",
+	"ingestion_batches",
+	"legal_holds",
+	"monitor_account_states",
+	"monitor_alert_events",
+	"monitor_alerts",
+	"monitor_checkpoints",
+	"monitor_rule_versions",
+	"monitor_rules",
+	"notification_channels",
+	"notification_deliveries",
+	"pending_message_deletions",
+	"retention_policies",
+	"retention_destructions",
+}
+
 var requiredTables = []string{
 	"accounts",
 	"account_destructions",
@@ -58,6 +85,7 @@ var requiredTables = []string{
 	"case_events",
 	"case_references",
 	"cases",
+	"correlation_dispositions",
 	"evidence_events",
 	"indexed_messages",
 	"indexed_messages_fts",
@@ -340,6 +368,8 @@ func manifestTables(formatVersion int) ([]string, error) {
 	case 2:
 		return v2RequiredTables, nil
 	case 3:
+		return v3RequiredTables, nil
+	case 4:
 		return requiredTables, nil
 	default:
 		return nil, fmt.Errorf("unsupported backup format version %d", formatVersion)

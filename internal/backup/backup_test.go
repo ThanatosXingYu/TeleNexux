@@ -70,6 +70,7 @@ func TestCreateVerifyAndDrillBackup(t *testing.T) {
 		report.TableCounts["cases"] != 1 ||
 		report.TableCounts["case_events"] != 2 ||
 		report.TableCounts["case_references"] != 1 ||
+		report.TableCounts["correlation_dispositions"] != 1 ||
 		report.TableCounts["monitor_rules"] != 0 ||
 		report.TableCounts["legal_holds"] != 1 {
 		t.Fatalf("Drill() = %+v", report)
@@ -130,40 +131,44 @@ func TestCreateRejectsInvalidSourcesAndInsecureOutput(t *testing.T) {
 
 func TestVerifyRequiresCurrentRuntimeTables(t *testing.T) {
 	ctx := context.Background()
-	manifest, backupPath, err := backup.Create(
-		ctx,
-		newApplicationDatabase(t),
-		filepath.Join(t.TempDir(), "backups"),
-		time.Now(),
-	)
-	if err != nil {
-		t.Fatalf("Create() error = %v", err)
-	}
-	db, err := sql.Open("sqlite", backupPath)
-	if err != nil {
-		t.Fatalf("sql.Open() error = %v", err)
-	}
-	if _, err := db.ExecContext(ctx, "DROP TABLE monitor_rules"); err != nil {
-		_ = db.Close()
-		t.Fatalf("drop required runtime table: %v", err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatalf("close modified backup: %v", err)
-	}
-	info, err := os.Stat(backupPath)
-	if err != nil {
-		t.Fatalf("stat modified backup: %v", err)
-	}
-	digest, err := fileDigest(backupPath)
-	if err != nil {
-		t.Fatalf("hash modified backup: %v", err)
-	}
-	manifest.SizeBytes = info.Size()
-	manifest.SHA256 = digest
-	writeManifest(t, backup.ManifestPath(backupPath), manifest)
-	if _, err := backup.Verify(ctx, backupPath); err == nil ||
-		!strings.Contains(err.Error(), "missing required table monitor_rules") {
-		t.Fatalf("Verify() error = %v, want missing runtime table", err)
+	for _, table := range []string{"monitor_rules", "correlation_dispositions"} {
+		t.Run(table, func(t *testing.T) {
+			manifest, backupPath, err := backup.Create(
+				ctx,
+				newApplicationDatabase(t),
+				filepath.Join(t.TempDir(), "backups"),
+				time.Now(),
+			)
+			if err != nil {
+				t.Fatalf("Create() error = %v", err)
+			}
+			db, err := sql.Open("sqlite", backupPath)
+			if err != nil {
+				t.Fatalf("sql.Open() error = %v", err)
+			}
+			if _, err := db.ExecContext(ctx, "DROP TABLE "+table); err != nil {
+				_ = db.Close()
+				t.Fatalf("drop required runtime table: %v", err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatalf("close modified backup: %v", err)
+			}
+			info, err := os.Stat(backupPath)
+			if err != nil {
+				t.Fatalf("stat modified backup: %v", err)
+			}
+			digest, err := fileDigest(backupPath)
+			if err != nil {
+				t.Fatalf("hash modified backup: %v", err)
+			}
+			manifest.SizeBytes = info.Size()
+			manifest.SHA256 = digest
+			writeManifest(t, backup.ManifestPath(backupPath), manifest)
+			if _, err := backup.Verify(ctx, backupPath); err == nil ||
+				!strings.Contains(err.Error(), "missing required table "+table) {
+				t.Fatalf("Verify() error = %v, want missing runtime table", err)
+			}
+		})
 	}
 }
 
@@ -215,6 +220,36 @@ func TestVerifyAcceptsLegacyAndPreviousManifestTableSets(t *testing.T) {
 				"retention_destructions",
 			},
 		},
+		{
+			name:          "v3 without correlation dispositions",
+			formatVersion: 3,
+			tables: []string{
+				"accounts",
+				"account_destructions",
+				"account_group_members",
+				"account_groups",
+				"audit_events",
+				"case_events",
+				"case_references",
+				"cases",
+				"evidence_events",
+				"indexed_messages",
+				"indexed_messages_fts",
+				"ingestion_batches",
+				"legal_holds",
+				"monitor_account_states",
+				"monitor_alert_events",
+				"monitor_alerts",
+				"monitor_checkpoints",
+				"monitor_rule_versions",
+				"monitor_rules",
+				"notification_channels",
+				"notification_deliveries",
+				"pending_message_deletions",
+				"retention_policies",
+				"retention_destructions",
+			},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -239,6 +274,58 @@ func TestVerifyAcceptsLegacyAndPreviousManifestTableSets(t *testing.T) {
 				t.Fatalf("legacy Verify() = %+v", verified)
 			}
 		})
+	}
+}
+
+func TestRestorePreservesCorrelationDispositionAndAppendOnlyTriggers(t *testing.T) {
+	ctx := context.Background()
+	_, backupPath, err := backup.Create(
+		ctx,
+		newApplicationDatabase(t),
+		filepath.Join(t.TempDir(), "backups"),
+		time.Now(),
+	)
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	targetDirectory := filepath.Join(t.TempDir(), "restore")
+	if err := os.Mkdir(targetDirectory, 0o700); err != nil {
+		t.Fatalf("Mkdir() error = %v", err)
+	}
+	targetPath := filepath.Join(targetDirectory, "telenexus.db")
+	if _, err := backup.Restore(ctx, backupPath, targetPath); err != nil {
+		t.Fatalf("Restore() error = %v", err)
+	}
+	db, err := sql.Open("sqlite", targetPath)
+	if err != nil {
+		t.Fatalf("sql.Open() error = %v", err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close restored database: %v", err)
+		}
+	}()
+	var count int
+	if err := db.QueryRowContext(
+		ctx,
+		"SELECT COUNT(1) FROM correlation_dispositions",
+	).Scan(&count); err != nil {
+		t.Fatalf("count restored correlation dispositions: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("restored correlation disposition count = %d, want 1", count)
+	}
+	if _, err := db.ExecContext(
+		ctx,
+		"UPDATE correlation_dispositions SET note = 'rewritten'",
+	); err == nil || !strings.Contains(err.Error(), "append-only") {
+		t.Fatalf("UPDATE correlation disposition error = %v, want append-only", err)
+	}
+	if _, err := db.ExecContext(
+		ctx,
+		"DELETE FROM correlation_dispositions",
+	); err == nil || !strings.Contains(err.Error(), "append-only") {
+		t.Fatalf("DELETE correlation disposition error = %v, want append-only", err)
 	}
 }
 
@@ -530,6 +617,29 @@ func newApplicationDatabase(t *testing.T) string {
 	}); err != nil {
 		t.Fatalf("AddCaseReference() error = %v", err)
 	}
+	database, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("sql.Open() disposition fixture error = %v", err)
+	}
+	if _, err := database.ExecContext(ctx, `
+INSERT INTO correlation_dispositions (
+	group_id, group_type, matcher_version, version, status, note, disposed_by, disposed_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		"v1:backup-fixture",
+		"link",
+		1,
+		1,
+		"reviewed",
+		"fixture only",
+		"backup_test",
+		time.Date(2026, 11, 20, 9, 30, 0, 0, time.UTC).Format(time.RFC3339Nano),
+	); err != nil {
+		_ = database.Close()
+		t.Fatalf("insert correlation disposition fixture: %v", err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatalf("close disposition fixture database: %v", err)
+	}
 	return path
 }
 
@@ -567,6 +677,7 @@ func containsAllTables(tables []string) bool {
 		"case_events",
 		"case_references",
 		"cases",
+		"correlation_dispositions",
 		"evidence_events",
 		"indexed_messages",
 		"indexed_messages_fts",
