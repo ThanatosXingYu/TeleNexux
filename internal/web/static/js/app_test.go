@@ -56,6 +56,16 @@ func TestScriptUsesOnlyReferencedControls(t *testing.T) {
 		`footer: true`,
 		`shell.dataset.footer`,
 		`accountRefreshWarnings`,
+		`/api/v1/accounts/health`,
+		`data-account-collectable-count`,
+		`data-account-degraded-count`,
+		`data-account-uncollectable-count`,
+		`data-account-health-body`,
+		`data-account-health-mobile`,
+		`accountCapabilityColumns`,
+		`createCapabilityCell`,
+		`loadAccountHealth`,
+		`账号健康状态暂时不可用`,
 		`item.last_verified_at = outcome.verified_at || item.last_verified_at`,
 		`refreshed.last_verified_at = outcome.verified_at || refreshed.last_verified_at`,
 		`item.refresh_skipped = Boolean(outcome.skipped)`,
@@ -152,8 +162,6 @@ func TestScriptUsesOnlyReferencedControls(t *testing.T) {
 		`restoreAccount(account, restore)`,
 		`const unavailable = candidates.filter(`,
 		`if (unavailable.length === 1) {`,
-		`const online = activeAccounts.filter(`,
-		`(item) => accountStatus(item).key === "online",`,
 		`.account-row-select input`,
 		`/proxy/check`,
 		`openProxyDialog(account)`,
@@ -178,6 +186,7 @@ func TestScriptUsesOnlyReferencedControls(t *testing.T) {
 		`tableCell(accountRowFeedback(account.id))`,
 		`account-feedback-cell`,
 		"feedback.id = `account-feedback-",
+		`data-online-count`,
 	} {
 		if strings.Contains(script, removed) {
 			t.Errorf("app.js retains obsolete direct account action %q", removed)
@@ -289,6 +298,36 @@ func TestAccountActionMenuStylesStayCompact(t *testing.T) {
 	}
 	if strings.Contains(intermediateRules, ".accounts-table-wrap") {
 		t.Error("a 1100px breakpoint must not hide the account table")
+	}
+}
+
+func TestAccountHealthMatrixStylesStayResponsive(t *testing.T) {
+	content, err := os.ReadFile("../css/app.css")
+	if err != nil {
+		t.Fatalf("read app.css: %v", err)
+	}
+	styles := string(content)
+	for _, expected := range []string{
+		".account-health-table {",
+		"min-width: 1040px;",
+		".health-dot.is-healthy",
+		".health-badge.is-degraded",
+		".health-indicator.is-unavailable",
+		".account-health-mobile-card {",
+		"grid-template-columns: repeat(2, minmax(0, 1fr));",
+	} {
+		if !strings.Contains(styles, expected) {
+			t.Errorf("app.css missing account health style %q", expected)
+		}
+	}
+	mobileStart := strings.Index(styles, "@media (max-width: 767px)")
+	if mobileStart < 0 {
+		t.Fatal("app.css does not define the mobile account breakpoint")
+	}
+	mobileRules := styles[mobileStart:]
+	if !strings.Contains(mobileRules, ".account-health-table-wrap {\n    display: none;") ||
+		!strings.Contains(mobileRules, ".account-health-mobile {\n    display: grid;") {
+		t.Error("account health matrix must switch from table to cards below 767px")
 	}
 }
 

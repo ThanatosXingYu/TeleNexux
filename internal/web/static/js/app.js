@@ -547,7 +547,20 @@
   const accountShowDeleted = document.querySelector("[data-account-show-deleted]");
   const accountDeletedCount = document.querySelector("[data-account-deleted-count]");
   const accountCounts = [...document.querySelectorAll("[data-account-count]")];
-  const onlineCounts = [...document.querySelectorAll("[data-online-count]")];
+  const accountCollectableCounts = [...document.querySelectorAll(
+    "[data-account-collectable-count]",
+  )];
+  const accountDegradedCounts = [...document.querySelectorAll(
+    "[data-account-degraded-count]",
+  )];
+  const accountUncollectableCounts = [...document.querySelectorAll(
+    "[data-account-uncollectable-count]",
+  )];
+  const accountHealthCard = document.querySelector("[data-account-health-card]");
+  const accountHealthBody = document.querySelector("[data-account-health-body]");
+  const accountHealthMobile = document.querySelector("[data-account-health-mobile]");
+  const accountHealthState = document.querySelector("[data-account-health-state]");
+  const accountHealthError = document.querySelector("[data-account-health-error]");
   const accountToast = document.querySelector("[data-account-toast]");
   const profileDialog = document.getElementById("account-profile-dialog");
   const profileForm = document.querySelector("[data-account-edit-form]");
@@ -570,6 +583,7 @@
   let managedAccount = null;
   let accountToastTimer = 0;
   let allAccounts = [];
+  let allAccountHealth = [];
   let accountGroups = [];
   let accountRefreshWarnings = [];
   let showDeletedAccounts = false;
@@ -961,6 +975,176 @@
       wrapper.append(reason);
     }
     return wrapper;
+  };
+
+  const accountHealthLabels = {
+    collectable: "可采集",
+    degraded: "降级",
+    uncollectable: "不可采集",
+  };
+  const accountCapabilityLabels = {
+    healthy: "正常",
+    degraded: "降级",
+    unavailable: "不可用",
+    not_applicable: "不适用",
+  };
+  const accountCapabilityColumns = [
+    ["authorization", "授权"],
+    ["connectivity", "连接"],
+    ["realtime", "监听"],
+    ["proxy", "代理"],
+    ["collection", "采集"],
+    ["indexing", "索引"],
+    ["notifications", "通知"],
+    ["search_index", "搜索索引"],
+  ];
+
+  const setHealthCounts = (items = []) => {
+    const counts = {collectable: 0, degraded: 0, uncollectable: 0};
+    items.forEach((item) => {
+      if (Object.hasOwn(counts, item.conclusion)) {
+        counts[item.conclusion] += 1;
+      }
+    });
+    accountCollectableCounts.forEach((node) => {
+      node.textContent = String(counts.collectable);
+    });
+    accountDegradedCounts.forEach((node) => {
+      node.textContent = String(counts.degraded);
+    });
+    accountUncollectableCounts.forEach((node) => {
+      node.textContent = String(counts.uncollectable);
+    });
+  };
+
+  const createHealthBadge = (status, label, reason = "") => {
+    const wrapper = document.createElement("span");
+    wrapper.className = "health-state";
+    const badge = document.createElement("span");
+    badge.className = `health-badge is-${status || "not-applicable"}`;
+    badge.append(
+      element("i", `health-dot is-${status || "not_applicable"}`),
+      element("span", "", label),
+    );
+    wrapper.append(badge);
+    if (reason) {
+      const detail = element("small", "health-reason", reason);
+      detail.title = reason;
+      wrapper.append(detail);
+    }
+    return wrapper;
+  };
+
+  const createCapabilityCell = (capability) => {
+    const wrapper = document.createElement("div");
+    wrapper.className = "health-capability";
+    const status = capability?.status || "not_applicable";
+    wrapper.append(
+      element(
+        "span",
+        `health-indicator is-${status}`,
+        accountCapabilityLabels[status] || "未知",
+      ),
+    );
+    if (capability?.reason) {
+      const reason = element("small", "", capability.reason);
+      reason.title = capability.reason;
+      wrapper.append(reason);
+    }
+    return wrapper;
+  };
+
+  const renderAccountHealth = (items = []) => {
+    if (!accountHealthCard || !accountHealthBody || !accountHealthMobile) {
+      return;
+    }
+    accountHealthBody.replaceChildren();
+    accountHealthMobile.replaceChildren();
+    accountHealthCard.removeAttribute("hidden");
+    showNotice(accountHealthError, "");
+    setHealthCounts(items);
+    if (accountHealthState) {
+      accountHealthState.textContent = items.length > 0
+        ? `${items.length} 个账号`
+        : "暂无账号";
+      accountHealthState.className = "badge badge-neutral";
+    }
+    if (items.length === 0) {
+      const row = document.createElement("tr");
+      const cell = tableCell("当前没有可检查的账号。");
+      cell.colSpan = 10;
+      cell.className = "health-empty-cell";
+      row.append(cell);
+      accountHealthBody.append(row);
+      return;
+    }
+    const accountByID = new Map(allAccounts.map((item) => [Number(item.id), item]));
+    items.forEach((health) => {
+      const account = accountByID.get(Number(health.account_id)) || {};
+      const accountName = account.display_name || account.username || `账号 ${health.account_id}`;
+      const identity = document.createElement("span");
+      identity.className = "health-account-identity";
+      identity.append(
+        element("strong", "", accountName),
+        element("small", "", `Telegram ID ${health.account_id}`),
+      );
+
+      const conclusion = createHealthBadge(
+        health.conclusion === "collectable"
+          ? "healthy"
+          : (health.conclusion === "degraded" ? "degraded" : "unavailable"),
+        accountHealthLabels[health.conclusion] || "未知",
+        health.reason || "",
+      );
+
+      const row = document.createElement("tr");
+      row.append(tableCell(identity), tableCell(conclusion));
+      accountCapabilityColumns.forEach(([key]) => {
+        row.append(tableCell(createCapabilityCell(health.capabilities?.[key])));
+      });
+      accountHealthBody.append(row);
+
+      const card = document.createElement("article");
+      card.className = "account-health-mobile-card";
+      const header = document.createElement("div");
+      header.className = "account-health-mobile-header";
+      header.append(identity.cloneNode(true), conclusion);
+      const grid = document.createElement("dl");
+      grid.className = "account-health-mobile-grid";
+      accountCapabilityColumns.forEach(([key, label]) => {
+        const item = document.createElement("div");
+        item.append(
+          element("dt", "", label),
+          element("dd", "", ""),
+        );
+        item.lastElementChild.append(createCapabilityCell(health.capabilities?.[key]));
+        grid.append(item);
+      });
+      card.append(header, grid);
+      accountHealthMobile.append(card);
+    });
+  };
+
+  const loadAccountHealth = async () => {
+    if (!accountHealthCard) {
+      return;
+    }
+    try {
+      const payload = await requestJSON("/api/v1/accounts/health");
+      allAccountHealth = Array.isArray(payload?.items) ? payload.items : [];
+      renderAccountHealth(allAccountHealth);
+    } catch (error) {
+      allAccountHealth = [];
+      setHealthCounts([]);
+      accountHealthCard.removeAttribute("hidden");
+      if (accountHealthState) {
+        accountHealthState.textContent = "读取失败";
+        accountHealthState.className = "badge badge-red";
+      }
+      accountHealthBody?.replaceChildren();
+      accountHealthMobile?.replaceChildren();
+      showNotice(accountHealthError, `账号健康状态暂时不可用：${error.message}`, true);
+    }
   };
 
   const tableCell = (content) => {
@@ -1415,15 +1599,12 @@
     accountsMobile.replaceChildren();
     const activeAccounts = allAccounts.filter((item) => !isDeletedAccount(item));
     const deletedAccounts = allAccounts.filter(isDeletedAccount);
-    const online = activeAccounts.filter(
-      (item) => accountStatus(item).key === "online",
-    ).length;
     accountCounts.forEach((element) => {
       element.textContent = String(activeAccounts.length);
     });
-    onlineCounts.forEach((element) => {
-      element.textContent = String(online);
-    });
+    renderAccountHealth(allAccountHealth.filter((health) => (
+      activeAccounts.some((account) => Number(account.id) === Number(health.account_id))
+    )));
 
     const hasItems = items.length > 0;
     accountsTable?.toggleAttribute("hidden", !hasItems);
@@ -1668,6 +1849,7 @@
         });
       }
       allAccounts = items;
+      void loadAccountHealth();
       const validAccountIDs = new Set(allAccounts.map((account) => Number(account.id)));
       for (const accountID of selectedAccountIDs) {
         if (!validAccountIDs.has(accountID)) {
@@ -1932,6 +2114,7 @@
     showNotice(accountsError, `正在验证 ${targets.length} 个账号的 Telegram 授权...`);
     try {
       if (await loadAccounts(true, targets.map((account) => Number(account.id)))) {
+        void loadAccountHealth();
         markAutomaticVerification();
         const active = allAccounts.filter((account) => !isDeletedAccount(account));
         const offline = active.filter((account) => accountStatus(account).key === "error").length;
@@ -2038,6 +2221,7 @@
         showNotice(accountsError, "正在验证 Telegram 授权状态...");
       }
       if (await loadAccounts(true)) {
+        void loadAccountHealth();
         markAutomaticVerification();
         const active = allAccounts.filter((account) => !isDeletedAccount(account));
         const offline = active.filter((account) => accountStatus(account).key === "error").length;
@@ -2111,6 +2295,7 @@
       }
     });
     loadTelegramConfig();
+    void loadAccountHealth();
     window.setInterval(maybeVerifyExpiredAccounts, automaticVerificationInterval);
     document.addEventListener("visibilitychange", maybeVerifyExpiredAccounts);
   }

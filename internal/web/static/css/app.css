@@ -1974,6 +1974,146 @@ a {
   font-size: 12px;
 }
 
+.account-health-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.account-health-header {
+  align-items: flex-start;
+  padding: 15px 18px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.account-health-header .business-empty-copy {
+  padding: 3px 0 0;
+  text-align: left;
+}
+
+.account-health-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.account-health-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.health-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  border-radius: 50%;
+  background: #bfbfbf;
+}
+
+.health-dot.is-healthy { background: #389e0d; }
+.health-dot.is-degraded { background: #d46b08; }
+.health-dot.is-unavailable { background: #cf1322; }
+.health-dot.is-not-applicable,
+.health-dot.is-not_applicable { background: #8c8c8c; }
+
+.account-health-table-wrap {
+  border-bottom: 1px solid var(--border);
+}
+
+.account-health-table {
+  min-width: 1040px;
+  table-layout: fixed;
+}
+
+.account-health-table th:first-child { width: 178px; }
+.account-health-table th:nth-child(2) { width: 196px; }
+.account-health-table th:nth-child(3),
+.account-health-table th:nth-child(4),
+.account-health-table th:nth-child(5),
+.account-health-table th:nth-child(6),
+.account-health-table th:nth-child(7),
+.account-health-table th:nth-child(8),
+.account-health-table th:nth-child(9),
+.account-health-table th:nth-child(10) {
+  width: 111px;
+}
+
+.account-health-table td {
+  padding-block: 9px;
+}
+
+.health-account-identity,
+.health-state,
+.health-capability {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.health-account-identity strong,
+.health-account-identity small,
+.health-reason,
+.health-capability small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.health-account-identity small,
+.health-reason,
+.health-capability small {
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.health-badge,
+.health-indicator {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.health-badge {
+  padding: 3px 7px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.health-badge.is-healthy { background: #f6ffed; color: #237804; }
+.health-badge.is-degraded { background: #fff7e6; color: #ad4e00; }
+.health-badge.is-unavailable { background: #fff1f0; color: #cf1322; }
+
+.health-indicator {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.health-indicator.is-healthy { color: #237804; }
+.health-indicator.is-degraded { color: #ad4e00; }
+.health-indicator.is-unavailable { color: #cf1322; }
+.health-indicator.is-not_applicable { color: var(--text-secondary); }
+
+.health-empty-cell {
+  padding: 34px 18px !important;
+  color: var(--text-secondary);
+  text-align: center !important;
+}
+
+.account-health-mobile {
+  display: none;
+}
+
 .icon {
   display: inline-block;
   width: 16px;
@@ -3980,6 +4120,82 @@ a {
 
   .account-filters > .button {
     width: 100%;
+  }
+
+  .account-health-header {
+    padding: 14px;
+  }
+
+  .account-health-legend {
+    padding-inline: 14px;
+  }
+
+  .account-health-table-wrap {
+    display: none;
+  }
+
+  .account-health-mobile {
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+    border-bottom: 0;
+  }
+
+  .account-health-mobile-card {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+    padding: 13px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface-muted);
+  }
+
+  .account-health-mobile-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .account-health-mobile-header > .health-account-identity {
+    flex: 1;
+  }
+
+  .account-health-mobile-header > .health-state {
+    max-width: 48%;
+    flex: 0 1 auto;
+    align-items: flex-end;
+  }
+
+  .account-health-mobile-header .health-reason {
+    max-width: 100%;
+    text-align: right;
+  }
+
+  .account-health-mobile-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px 12px;
+    margin: 0;
+  }
+
+  .account-health-mobile-grid > div {
+    min-width: 0;
+    padding-top: 7px;
+    border-top: 1px solid var(--border);
+  }
+
+  .account-health-mobile-grid dt {
+    margin-bottom: 4px;
+    color: var(--text-secondary);
+    font-size: 10px;
+  }
+
+  .account-health-mobile-grid dd {
+    min-width: 0;
+    margin: 0;
   }
 
   .account-batch-bar {

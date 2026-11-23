@@ -2,7 +2,9 @@
 <section class="account-toolbar" aria-label="账号操作">
   <div class="account-toolbar-summary">
     <span><strong data-account-count>—</strong> 个账号</span>
-    <span><strong data-online-count>—</strong> 个在线</span>
+    <span><strong data-account-collectable-count>—</strong> 个可采集</span>
+    <span><strong data-account-degraded-count>—</strong> 个降级</span>
+    <span><strong data-account-uncollectable-count>—</strong> 个不可采集</span>
     <span class="account-toolbar-config" data-telegram-config>正在检查 MTProto 配置</span>
   </div>
   <div class="heading-actions">
@@ -54,6 +56,43 @@
     <span class="icon icon-x" aria-hidden="true"></span>
     清除筛选
   </button>
+</section>
+
+<section class="card account-health-card" data-account-health-card hidden aria-labelledby="account-health-title">
+  <div class="card-header account-health-header">
+    <div>
+      <h2 id="account-health-title">账号健康矩阵</h2>
+      <p class="business-empty-copy">异常单元格说明具体能力未就绪的原因。</p>
+    </div>
+    <span class="badge badge-neutral" data-account-health-state>读取中</span>
+  </div>
+  <div class="account-health-legend" aria-label="健康状态图例">
+    <span><i class="health-dot is-healthy"></i>正常</span>
+    <span><i class="health-dot is-degraded"></i>降级</span>
+    <span><i class="health-dot is-unavailable"></i>不可用</span>
+    <span><i class="health-dot is-not-applicable"></i>不适用</span>
+  </div>
+  <div class="business-table-wrap account-health-table-wrap">
+    <table class="business-table account-health-table">
+      <thead>
+        <tr>
+          <th>账号</th>
+          <th>综合结论</th>
+          <th>授权</th>
+          <th>连接</th>
+          <th>监听</th>
+          <th>代理</th>
+          <th>采集</th>
+          <th>索引</th>
+          <th>通知</th>
+          <th>搜索索引</th>
+        </tr>
+      </thead>
+      <tbody data-account-health-body></tbody>
+    </table>
+  </div>
+  <div class="account-health-mobile" data-account-health-mobile></div>
+  <p class="form-notice form-notice-error" data-account-health-error hidden></p>
 </section>
 
 <section class="account-batch-bar" data-account-batch-bar aria-label="批量账号操作" hidden>

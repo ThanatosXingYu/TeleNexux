@@ -138,6 +138,10 @@ type TelegramChatService interface {
 	) error
 }
 
+type chatListenerReporter interface {
+	ListenerStatuses() []telegramchat.ListenerStatus
+}
+
 type SettingsService interface {
 	Snapshot() settings.Values
 	Save(values settings.Values) error
@@ -248,6 +252,10 @@ type OperationsService interface {
 	ReleaseLegalHold(ctx context.Context, id int64, actor string) (operations.LegalHold, error)
 	RecordAudit(ctx context.Context, input operations.AuditEventInput) error
 	ListAuditEvents(ctx context.Context, filter operations.AuditFilter) (operations.AuditPage, error)
+	ListAccountHealth(
+		ctx context.Context,
+		listeners []operations.AccountListenerHealth,
+	) ([]operations.AccountHealth, error)
 }
 
 type MonitorRunner interface {
@@ -431,6 +439,8 @@ func (a *API) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/v1/accounts",
 		a.requireAPIPermission(auth.PermissionAccountRead, a.listAccounts))
+	mux.HandleFunc("GET /api/v1/accounts/health",
+		a.requireAPIPermission(auth.PermissionAccountRead, a.listAccountHealth))
 	mux.HandleFunc("POST /api/v1/accounts",
 		a.requireAPIPermission(auth.PermissionAccountWrite, a.createAccount))
 	mux.HandleFunc("POST /api/v1/accounts/refresh",
@@ -1904,6 +1914,38 @@ func (a *API) listAccounts(w http.ResponseWriter, r *http.Request) {
 		"limit":  filter.Limit,
 		"offset": filter.Offset,
 	})
+}
+
+func (a *API) listAccountHealth(w http.ResponseWriter, r *http.Request) {
+	if !a.prepareOperations(w) {
+		return
+	}
+	items, err := a.operations.ListAccountHealth(r.Context(), a.accountListenerHealth())
+	if err != nil {
+		a.logger.Error("list account health", "error", err)
+		writeError(w, http.StatusInternalServerError, "account_health_failed",
+			"无法读取账号健康状态")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (a *API) accountListenerHealth() []operations.AccountListenerHealth {
+	reporter, ok := a.chats.(chatListenerReporter)
+	if !ok || reporter == nil {
+		return nil
+	}
+	statuses := reporter.ListenerStatuses()
+	items := make([]operations.AccountListenerHealth, 0, len(statuses))
+	for _, status := range statuses {
+		items = append(items, operations.AccountListenerHealth{
+			AccountID:       status.AccountID,
+			Connected:       status.Connected,
+			LastConnectedAt: status.LastConnectedAt,
+			LastError:       status.LastError,
+		})
+	}
+	return items
 }
 
 func (a *API) getAccount(w http.ResponseWriter, r *http.Request) {

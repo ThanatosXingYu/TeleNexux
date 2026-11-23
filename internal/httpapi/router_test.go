@@ -448,6 +448,15 @@ type fakeTelegramChatService struct {
 	resetID        int64
 }
 
+type fakeListenerTelegramChatService struct {
+	fakeTelegramChatService
+	statuses []telegramchat.ListenerStatus
+}
+
+func (s *fakeListenerTelegramChatService) ListenerStatuses() []telegramchat.ListenerStatus {
+	return append([]telegramchat.ListenerStatus(nil), s.statuses...)
+}
+
 type fakeOrderedTelegramChatService struct {
 	fakeTelegramChatService
 	mu        sync.Mutex
@@ -946,6 +955,126 @@ func TestListAccountsRejectsInvalidQuery(t *testing.T) {
 				t.Fatalf("status = %d, want %d", recorder.Code, http.StatusBadRequest)
 			}
 		})
+	}
+}
+
+func TestListAccountHealthRequiresOperationsAndAccountRead(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "account-health.db")
+	repository, err := account.NewSQLiteRepository(ctx, path)
+	if err != nil {
+		t.Fatalf("account.NewSQLiteRepository() error = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := repository.Close(); err != nil {
+			t.Errorf("account repository Close() error = %v", err)
+		}
+	})
+	accountService := account.NewService(repository)
+	if _, err := accountService.UpsertAuthorized(ctx, account.CreateInput{
+		ID:          42,
+		PhoneNumber: "+15550001042",
+		DisplayName: "Health account",
+	}); err != nil {
+		t.Fatalf("UpsertAuthorized() error = %v", err)
+	}
+	operationsService, err := operations.Open(ctx, path)
+	if err != nil {
+		t.Fatalf("operations.Open() error = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := operationsService.Close(); err != nil {
+			t.Errorf("operations.Close() error = %v", err)
+		}
+	})
+	recorder := httptest.NewRecorder()
+	newTestHandlerWithOperations(accountService, nil, operationsService).
+		ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/accounts/health", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), `"account_id":42`) {
+		t.Fatalf("body = %s, want account 42 health", recorder.Body.String())
+	}
+}
+
+func TestListAccountHealthUsesConnectedListenerState(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "listener-health.db")
+	repository, err := account.NewSQLiteRepository(ctx, path)
+	if err != nil {
+		t.Fatalf("account.NewSQLiteRepository() error = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := repository.Close(); err != nil {
+			t.Errorf("account repository Close() error = %v", err)
+		}
+	})
+	accountService := account.NewService(repository)
+	if _, err := accountService.UpsertAuthorized(ctx, account.CreateInput{
+		ID:          42,
+		PhoneNumber: "+15550001042",
+		DisplayName: "Listener account",
+	}); err != nil {
+		t.Fatalf("UpsertAuthorized() error = %v", err)
+	}
+	operationsService, err := operations.Open(ctx, path)
+	if err != nil {
+		t.Fatalf("operations.Open() error = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := operationsService.Close(); err != nil {
+			t.Errorf("operations.Close() error = %v", err)
+		}
+	})
+	connectedAt := time.Now().UTC()
+	chats := &fakeListenerTelegramChatService{
+		fakeTelegramChatService: fakeTelegramChatService{},
+		statuses: []telegramchat.ListenerStatus{{
+			AccountID:       42,
+			Connected:       true,
+			LastConnectedAt: &connectedAt,
+		}},
+	}
+	recorder := httptest.NewRecorder()
+	newTestHandlerWithOperations(accountService, chats, operationsService).
+		ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/accounts/health", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), `"realtime":{"status":"healthy","reason":"实时监听已连接"`) {
+		t.Fatalf("body = %s, want connected listener health", recorder.Body.String())
+	}
+}
+
+func TestListAccountHealthRejectsViewerWithoutAccountRead(t *testing.T) {
+	manager, err := auth.NewTestManager("admin", "strong-password-123")
+	if err != nil {
+		t.Fatalf("auth.NewTestManager() error = %v", err)
+	}
+	api := &API{
+		auth:   manager,
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	hit := false
+	handler := api.requireAPIPermission(
+		auth.PermissionAuditRead,
+		func(http.ResponseWriter, *http.Request) { hit = true },
+	)
+	if _, err := manager.CreateUser("viewer", "strong-password-456", auth.RoleViewer); err != nil {
+		t.Fatalf("CreateUser() error = %v", err)
+	}
+	token, session, err := manager.CreateUserSession("viewer", auth.RoleViewer)
+	if err != nil {
+		t.Fatalf("CreateUserSession() error = %v", err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/accounts/health", nil)
+	request.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+	recorder := httptest.NewRecorder()
+	handler(recorder, request)
+	if recorder.Code != http.StatusForbidden || hit || session.Role != auth.RoleViewer {
+		t.Fatalf("viewer status = %d, hit = %v; body: %s",
+			recorder.Code, hit, recorder.Body.String())
 	}
 }
 

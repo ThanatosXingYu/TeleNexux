@@ -60,6 +60,15 @@ func TestBusinessPagesExposeRealDataControls(t *testing.T) {
 	handler := newTestHandler(t)
 	tests := map[string][]string{
 		"/accounts/groups": {"data-groups-grid", "data-group-form"},
+		"/accounts": {
+			"data-account-health-card",
+			"data-account-health-body",
+			"data-account-health-mobile",
+			"data-account-collectable-count",
+			"data-account-degraded-count",
+			"data-account-uncollectable-count",
+			"<th>监听</th>",
+		},
 		"/monitor": {
 			"data-monitor-rules-body",
 			"data-monitor-health-body",
