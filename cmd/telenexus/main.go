@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -36,13 +37,49 @@ const (
 	httpWriteTimeout      = 45 * time.Second
 	httpIdleTimeout       = 2 * time.Minute
 	httpMaxHeaderBytes    = 1 << 20
+
+	resetAdminUsage = "usage: telenexus -reset-admin-password <username>"
 )
 
 func main() {
+	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "-reset-admin-password" {
+		if err := resetAdministratorPassword(args[1:]); err != nil {
+			slog.Error("reset administrator password", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		slog.Error("service stopped", "error", err)
 		os.Exit(1)
 	}
+}
+
+// resetAdministratorPassword uses the application's normal credential store
+// and password field syntax for local recovery. The password is supplied on
+// stdin so it does not appear in the process list or shell history.
+func resetAdministratorPassword(args []string) error {
+	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
+		return errors.New(resetAdminUsage)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("load configuration: %w", err)
+	}
+	manager, err := auth.NewManager(cfg.AuthPath)
+	if err != nil {
+		return fmt.Errorf("load administrator authentication: %w", err)
+	}
+	passwordBytes, err := io.ReadAll(io.LimitReader(os.Stdin, 64<<10))
+	if err != nil {
+		return fmt.Errorf("read new administrator password: %w", err)
+	}
+	password := strings.TrimSuffix(strings.TrimSuffix(string(passwordBytes), "\n"), "\r")
+	if err := manager.ResetPassword(args[0], password); err != nil {
+		return fmt.Errorf("reset administrator password: %w", err)
+	}
+	return nil
 }
 
 func run() error {
