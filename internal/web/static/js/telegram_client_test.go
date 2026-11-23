@@ -137,6 +137,8 @@ func TestTelegramClientScriptBehaviors(t *testing.T) {
 		`!contentType.startsWith("image/") || blob.size <= 0`,
 		`window.requestAnimationFrame(observeMountedMediaPreviews)`,
 		`openTargetChatFromURL`,
+		`const parseChatTarget = (targetChat, targetMessage) => {`,
+		`const requestedChatFromURL = () => {`,
 		`requestMessagePivot`,
 		`highlightPendingMessage`,
 		`params.get("chat")`,
@@ -440,6 +442,48 @@ assert.equal(setProfileOpenCalls, 1, "switching chats must keep the profile open
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("telegram_client.js profile refresh behavior failed: %v\n%s", err, output)
+	}
+}
+
+func TestTelegramClientTargetChatParsing(t *testing.T) {
+	content, err := os.ReadFile("telegram_client.js")
+	if err != nil {
+		t.Fatalf("read telegram_client.js: %v", err)
+	}
+	script := string(content)
+	start := strings.Index(script, "  const parseChatTarget = (targetChat, targetMessage) => {")
+	end := strings.Index(script[start:], "  const openTargetChatFromURL = async () => {")
+	if start < 0 || end <= 0 {
+		t.Fatal("message target parsing behavior is missing")
+	}
+	parseBehavior := script[start : start+end]
+
+	testScript := `
+const assert = require("node:assert/strict");
+` + parseBehavior + `
+
+assert.deepEqual(parseChatTarget("channel:42", "99"), {
+  targetChat: "channel:42",
+  type: "channel",
+  peerID: 42,
+  messageID: 99,
+  valid: true,
+});
+assert.equal(parseChatTarget("user:7", "").valid, true);
+assert.equal(parseChatTarget("user:7", "").messageID, 0);
+assert.equal(parseChatTarget("user:7", "0").messageID, 0);
+assert.equal(parseChatTarget("user:7", "-1").messageID, -1);
+assert.equal(parseChatTarget("user:7:9", "1").valid, false);
+assert.equal(parseChatTarget("unknown:7", "1").valid, false);
+assert.equal(parseChatTarget("user:0", "1").valid, false);
+assert.equal(parseChatTarget("user:07", "1").valid, false);
+assert.equal(parseChatTarget("user:not-a-number", "1").valid, false);
+assert.equal(parseChatTarget("", "").valid, false);
+`
+	cmd := exec.Command("node", "-e", testScript)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("telegram_client.js target parsing behavior failed: %v\n%s", err, output)
 	}
 }
 

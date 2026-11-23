@@ -2275,33 +2275,59 @@
     }
   };
 
-  const openTargetChatFromURL = async () => {
+  const parseChatTarget = (targetChat, targetMessage) => {
+    const normalizedTarget = String(targetChat || "");
+    const targetParts = normalizedTarget.split(":");
+    const targetType = targetParts.length === 2 ? targetParts[0] : "";
+    const rawPeerID = targetParts.length === 2 ? targetParts[1] : "";
+    const targetPeerID = Number(rawPeerID);
+    const messageID = Number(String(targetMessage || ""));
+    return {
+      targetChat: normalizedTarget,
+      type: targetType,
+      peerID: targetPeerID,
+      messageID,
+      valid: ["user", "chat", "channel"].includes(targetType) &&
+        /^[1-9][0-9]*$/.test(rawPeerID) &&
+        Number.isSafeInteger(targetPeerID) &&
+        targetPeerID > 0,
+    };
+  };
+
+  const requestedChatFromURL = () => {
     const params = new URLSearchParams(window.location.search);
-    const targetChat = params.get("chat") || "";
-    const targetMessage = params.get("message") || "";
-    if (!targetChat) {
+    return parseChatTarget(
+      params.get("chat") || "",
+      params.get("message") || "",
+    );
+  };
+
+  const openTargetChatFromURL = async () => {
+    const target = requestedChatFromURL();
+    if (!target.targetChat) {
       return false;
     }
-    const [targetType, rawPeerID] = targetChat.split(":", 2);
-    const targetPeerID = Number(rawPeerID);
-    const messageID = Number(targetMessage);
-    if (
-      !["user", "chat", "channel"].includes(targetType) ||
-      !Number.isSafeInteger(targetPeerID) ||
-      targetPeerID <= 0
-    ) {
+    if (!target.valid) {
       showToast("消息定位参数无效，已显示最近会话");
       return false;
     }
     const chat = state.chats.find((item) =>
-      item.type === targetType && Number(item.peer_id) === targetPeerID
-    );
-    if (!chat) {
-      showToast("目标会话不在最近会话列表中，已显示最近会话");
-      return false;
-    }
-    state.pendingMessageTarget = Number.isSafeInteger(messageID) && messageID > 0
-      ? messageID
+      item.type === target.type && Number(item.peer_id) === target.peerID
+    ) || {
+      id: `${target.type}:${target.peerID}`,
+      type: target.type,
+      peer_id: target.peerID,
+      title: "定位到的会话",
+      username: "",
+      preview: "",
+      last_message_at: "",
+      unread_count: 0,
+      pinned: false,
+      has_avatar: false,
+    };
+    state.pendingMessageTarget = Number.isSafeInteger(target.messageID) &&
+      target.messageID > 0
+      ? target.messageID
       : 0;
     state.messagePivotAttempts = 0;
     await openChat(chat);
@@ -2342,7 +2368,8 @@
       });
       updateFolderCounts();
       renderChats();
-      if (!state.selectedChat && state.chats.length > 0) {
+      const requestedChat = requestedChatFromURL();
+      if (!state.selectedChat && !requestedChat.targetChat && state.chats.length > 0) {
         openChat(state.chats[0]);
       } else if (state.selectedChat) {
         state.selectedChat = state.chats.find((chat) => chat.id === state.selectedChat.id) ||
