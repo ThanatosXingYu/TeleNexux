@@ -844,7 +844,11 @@ func (s *Service) listCaseSourceChains(
 	accountSeen := make(map[int64]struct{}, len(references))
 	batches := make(map[string]struct{}, len(references))
 	evidenceIDs := make([]any, 0, len(references))
+	evidenceSeen := make(map[string]struct{}, len(references))
 	alertIDs := make([]any, 0, len(references))
+	alertSeen := make(map[int64]struct{}, len(references))
+	messageKeys := make([]caseSourceMessageKey, 0, len(references))
+	messageSeen := make(map[string]struct{}, len(references))
 	for _, reference := range references {
 		if reference.AccountID > 0 {
 			if _, exists := accountSeen[reference.AccountID]; !exists {
@@ -856,10 +860,29 @@ func (s *Service) listCaseSourceChains(
 			batches[reference.BatchID] = struct{}{}
 		}
 		if reference.EvidenceEventID != "" {
-			evidenceIDs = append(evidenceIDs, reference.EvidenceEventID)
+			if _, exists := evidenceSeen[reference.EvidenceEventID]; !exists {
+				evidenceSeen[reference.EvidenceEventID] = struct{}{}
+				evidenceIDs = append(evidenceIDs, reference.EvidenceEventID)
+			}
 		}
 		if reference.AlertID > 0 {
-			alertIDs = append(alertIDs, reference.AlertID)
+			if _, exists := alertSeen[reference.AlertID]; !exists {
+				alertSeen[reference.AlertID] = struct{}{}
+				alertIDs = append(alertIDs, reference.AlertID)
+			}
+		}
+		key, ok := newCaseSourceMessageKey(
+			reference.AccountID,
+			reference.PeerType,
+			reference.PeerID,
+			reference.MessageID,
+		)
+		if ok {
+			encoded := key.encode()
+			if _, exists := messageSeen[encoded]; !exists {
+				messageSeen[encoded] = struct{}{}
+				messageKeys = append(messageKeys, key)
+			}
 		}
 	}
 
@@ -876,6 +899,10 @@ func (s *Service) listCaseSourceChains(
 		return nil, err
 	}
 	alerts, err := s.loadCaseSourceAlerts(ctx, alertIDs)
+	if err != nil {
+		return nil, err
+	}
+	messageAlerts, err := s.loadCaseSourceMessageAlerts(ctx, messageKeys)
 	if err != nil {
 		return nil, err
 	}
@@ -930,17 +957,17 @@ func (s *Service) listCaseSourceChains(
 				}
 			}
 			chain.Batch = batchItems[reference.BatchID]
-			if alert, alertErr := s.latestCaseSourceAlertForMessage(
-				ctx,
+			key, keyOK := newCaseSourceMessageKey(
 				reference.AccountID,
 				reference.PeerType,
 				reference.PeerID,
 				reference.MessageID,
-			); alertErr != nil {
-				return nil, alertErr
-			} else if alert.ID > 0 {
-				chain.Rule = alert.Rule
-				chain.Delivery = alert.Delivery
+			)
+			if keyOK {
+				if alert := messageAlerts[key.encode()]; alert.ID > 0 {
+					chain.Rule = alert.Rule
+					chain.Delivery = alert.Delivery
+				}
 			}
 		case CaseReferenceBatch:
 			chain.Batch = batchItems[reference.BatchID]
@@ -1290,58 +1317,133 @@ func (s *Service) latestCaseSourceAlertForMessage(
 	if accountID <= 0 || peerType == "" || peerID <= 0 || messageID <= 0 {
 		return caseSourceAlert{}, nil
 	}
-	var alert caseSourceAlert
-	var (
-		lastAttempt, delivered, nextAttempt string
-	)
-	err := s.db.QueryRowContext(ctx, `
+	key, ok := newCaseSourceMessageKey(accountID, peerType, peerID, messageID)
+	if !ok {
+		return caseSourceAlert{}, nil
+	}
+	alerts, err := s.loadCaseSourceMessageAlerts(ctx, []caseSourceMessageKey{key})
+	if err != nil {
+		return caseSourceAlert{}, err
+	}
+	return alerts[key.encode()], nil
+}
+
+type caseSourceMessageKey struct {
+	AccountID int64
+	PeerType  string
+	PeerID    int64
+	MessageID int
+}
+
+func newCaseSourceMessageKey(
+	accountID int64,
+	peerType string,
+	peerID int64,
+	messageID int,
+) (caseSourceMessageKey, bool) {
+	if accountID <= 0 || strings.TrimSpace(peerType) == "" || peerID <= 0 || messageID <= 0 {
+		return caseSourceMessageKey{}, false
+	}
+	return caseSourceMessageKey{
+		AccountID: accountID,
+		PeerType:  peerType,
+		PeerID:    peerID,
+		MessageID: messageID,
+	}, true
+}
+
+func (key caseSourceMessageKey) encode() string {
+	return fmt.Sprintf("%d\x00%s\x00%d\x00%d", key.AccountID, key.PeerType, key.PeerID, key.MessageID)
+}
+
+func (s *Service) loadCaseSourceMessageAlerts(
+	ctx context.Context,
+	keys []caseSourceMessageKey,
+) (map[string]caseSourceAlert, error) {
+	items := make(map[string]caseSourceAlert, len(keys))
+	if len(keys) == 0 {
+		return items, nil
+	}
+	conditions := make([]string, 0, len(keys))
+	args := make([]any, 0, len(keys)*4)
+	for _, key := range keys {
+		conditions = append(conditions, "(a.account_id = ? AND a.peer_type = ? AND a.peer_id = ? AND a.message_id = ?)")
+		args = append(args, key.AccountID, key.PeerType, key.PeerID, key.MessageID)
+	}
+	query := `
 SELECT a.id, a.rule_id, COALESCE(rv.name, COALESCE(r.name, '')), a.rule_version,
 	COALESCE(d.id, 0), COALESCE(d.state, ''), COALESCE(d.attempt_count, 0),
 	COALESCE(d.last_attempt_at, ''), COALESCE(d.delivered_at, ''),
-	COALESCE(d.next_attempt_at, ''), COALESCE(d.error_text, '')
+	COALESCE(d.next_attempt_at, ''), COALESCE(d.error_text, ''),
+	a.account_id, a.peer_type, a.peer_id, a.message_id
 FROM monitor_alerts a
 LEFT JOIN monitor_rules r ON r.id = a.rule_id
 LEFT JOIN monitor_rule_versions rv
 	ON rv.rule_id = a.rule_id AND rv.version = a.rule_version
 LEFT JOIN notification_deliveries d ON d.alert_id = a.id
-WHERE a.account_id = ? AND a.peer_type = ? AND a.peer_id = ? AND a.message_id = ?
-ORDER BY a.created_at DESC, a.id DESC
-LIMIT 1`,
-		accountID,
-		peerType,
-		peerID,
-		messageID,
-	).Scan(
-		&alert.ID,
-		&alert.Rule.ID,
-		&alert.Rule.Name,
-		&alert.Rule.Version,
-		&alert.Delivery.ID,
-		&alert.Delivery.State,
-		&alert.Delivery.Attempts,
-		&lastAttempt,
-		&delivered,
-		&nextAttempt,
-		&alert.Delivery.Error,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return caseSourceAlert{}, nil
-	}
+WHERE ` + strings.Join(conditions, " OR ") + `
+ORDER BY a.created_at ASC, a.id ASC`
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return caseSourceAlert{}, fmt.Errorf("load evidence source alert: %w", err)
+		return nil, fmt.Errorf("load evidence source alerts: %w", err)
 	}
-	alert.Rule.Available = true
-	alert.Rule.DataState = "available"
-	if alert.Delivery.ID == 0 {
-		alert.Delivery.DataState = "missing"
-		return alert, nil
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			alert                               caseSourceAlert
+			lastAttempt, delivered, nextAttempt string
+			accountID, peerID                   int64
+			peerType                            string
+			messageID                           int
+		)
+		if err := rows.Scan(
+			&alert.ID,
+			&alert.Rule.ID,
+			&alert.Rule.Name,
+			&alert.Rule.Version,
+			&alert.Delivery.ID,
+			&alert.Delivery.State,
+			&alert.Delivery.Attempts,
+			&lastAttempt,
+			&delivered,
+			&nextAttempt,
+			&alert.Delivery.Error,
+			&accountID,
+			&peerType,
+			&peerID,
+			&messageID,
+		); err != nil {
+			return nil, fmt.Errorf("scan evidence source alert: %w", err)
+		}
+		alert.Rule.Available = true
+		alert.Rule.DataState = "available"
+		if alert.Delivery.ID == 0 {
+			alert.Delivery.DataState = "missing"
+		} else {
+			alert.Delivery.Available = true
+			alert.Delivery.DataState = "available"
+			alert.Delivery.LastAttemptAt, err = optionalRFC3339(lastAttempt)
+			if err != nil {
+				return nil, fmt.Errorf("parse evidence source delivery attempt: %w", err)
+			}
+			alert.Delivery.DeliveredAt, err = optionalRFC3339(delivered)
+			if err != nil {
+				return nil, fmt.Errorf("parse evidence source delivery time: %w", err)
+			}
+			alert.Delivery.NextAttemptAt, err = optionalRFC3339(nextAttempt)
+			if err != nil {
+				return nil, fmt.Errorf("parse evidence source next delivery: %w", err)
+			}
+		}
+		key, ok := newCaseSourceMessageKey(accountID, peerType, peerID, messageID)
+		if ok {
+			items[key.encode()] = alert
+		}
 	}
-	alert.Delivery.Available = true
-	alert.Delivery.DataState = "available"
-	alert.Delivery.LastAttemptAt, _ = optionalRFC3339(lastAttempt)
-	alert.Delivery.DeliveredAt, _ = optionalRFC3339(delivered)
-	alert.Delivery.NextAttemptAt, _ = optionalRFC3339(nextAttempt)
-	return alert, nil
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate evidence source alerts: %w", err)
+	}
+	return items, nil
 }
 
 func placeholders(count int) string {
