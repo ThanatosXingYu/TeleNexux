@@ -591,12 +591,15 @@
     }
     const state = String(presence.state || "");
     const lastSeen = parseDate(presence.last_seen_at);
+    const privacyRestricted = Boolean(presence.privacy_restricted);
     switch (state) {
       case "online":
         return "在线";
       case "offline": {
         if (!lastSeen) {
-          return "最近上线时间不可见";
+          return privacyRestricted
+            ? "精确最后上线时间受限"
+            : "最近上线时间不可见";
         }
         const now = Date.now();
         const difference = Math.max(0, now - lastSeen.getTime());
@@ -620,15 +623,17 @@
         }).format(lastSeen)}`;
       }
       case "recently":
-        return "最近在线";
+        return privacyRestricted ? "最近在线 · 精确时间受限" : "最近在线";
       case "last_week":
-        return "一周内在线";
+        return privacyRestricted ? "一周内在线 · 精确时间受限" : "一周内在线";
       case "last_month":
-        return "一个月内在线";
+        return privacyRestricted ? "一个月内在线 · 精确时间受限" : "一个月内在线";
       case "hidden":
-        return "最后上线时间已隐藏";
+        return "精确最后上线时间受限";
       default:
-        return "最后上线时间不可见";
+        return privacyRestricted
+          ? "精确最后上线时间受限"
+          : "最后上线时间不可见";
     }
   };
 
@@ -1134,6 +1139,7 @@
     if (!options.deferMessages && accountAvailable() && accountVerified()) {
       loadMessages(haveCachedMessages ? "latest" : "initial", false, {
         restore: haveCachedMessages,
+        restoreScrollTop: cached?.scrollTop,
       });
     } else if (!haveCachedMessages) {
       showNotice(elements.messagesError, "正在确认真实授权状态，暂不发起 Telegram 请求。");
@@ -2172,8 +2178,11 @@
         scrollToBottom();
       } else if (!latestPage && elements.messageScroll) {
         elements.messageScroll.scrollTop = elements.messageScroll.scrollHeight - previousHeight + previousTop;
-      } else if (elements.messageScroll) {
-        elements.messageScroll.scrollTop = previousTop;
+      } else if (elements.messageScroll && (changed || messagesChanged)) {
+        const restoreScrollTop = Number(options.restoreScrollTop);
+        elements.messageScroll.scrollTop = Number.isFinite(restoreScrollTop)
+          ? restoreScrollTop
+          : previousTop;
       }
       scheduleStickyDate();
       if (state.pendingMessageTarget) {
@@ -2231,7 +2240,7 @@
           messages,
           payload.next_before_id,
         ),
-        scrollTop: 0,
+        scrollTop: Number.MAX_SAFE_INTEGER,
       });
       return true;
     } catch (error) {
@@ -2254,7 +2263,10 @@
     const cached = cachedMessagesFresh(state.messageCache.get(chatKey));
     if (cached) {
       selectChat(chat, {deferMessages: true});
-      loadMessages("latest", false, {restore: true});
+      loadMessages("latest", false, {
+        restore: true,
+        restoreScrollTop: cached.scrollTop,
+      });
       return;
     }
     selectChat(chat, {deferMessages: true});

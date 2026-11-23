@@ -487,6 +487,79 @@ assert.equal(parseChatTarget("", "").valid, false);
 	}
 }
 
+func TestTelegramClientFormatsPrivacyRestrictedPresence(t *testing.T) {
+	content, err := os.ReadFile("telegram_client.js")
+	if err != nil {
+		t.Fatalf("read telegram_client.js: %v", err)
+	}
+	script := string(content)
+	start := strings.Index(script, "  const parseDate = (value) => {")
+	end := strings.Index(script[start:], "  const mediaLabel = (type) => {")
+	if start < 0 || end <= 0 {
+		t.Fatal("presence formatting behavior is missing")
+	}
+
+	testScript := `
+const assert = require("node:assert/strict");
+` + script[start:start+end] + `
+assert.equal(
+  formatPresence({state: "recently", privacy_restricted: true}),
+  "最近在线 · 精确时间受限",
+);
+assert.equal(
+  formatPresence({state: "offline", privacy_restricted: true}),
+  "精确最后上线时间受限",
+);
+assert.equal(formatPresence({state: "hidden"}), "精确最后上线时间受限");
+`
+	cmd := exec.Command("node", "-e", testScript)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("telegram_client.js presence formatting failed: %v\n%s", err, output)
+	}
+}
+
+func TestTelegramClientPreservesRestoredScrollWithoutChanges(t *testing.T) {
+	content, err := os.ReadFile("telegram_client.js")
+	if err != nil {
+		t.Fatalf("read telegram_client.js: %v", err)
+	}
+	script := string(content)
+	start := strings.Index(script, "  async function loadMessages(mode = \"latest\", notify = false, options = {}) {")
+	end := strings.Index(script[start:], "  const restoreServerConversation = async (chat) => {")
+	if start < 0 || end <= 0 {
+		t.Fatal("message loading behavior is missing")
+	}
+	body := script[start : start+end]
+
+	for _, required := range []string{
+		"const previousTop = elements.messageScroll?.scrollTop || 0;",
+		"const previousMessages = state.messages;",
+		"const messagesChanged = JSON.stringify(state.messages) !== JSON.stringify(previousMessages);",
+		"if (!latestPage || state.nextBeforeID === 0 || items.length > 0) {",
+		"cacheCurrentMessages();",
+		"elements.loadOlder?.toggleAttribute(\"hidden\", state.nextBeforeID <= 0);",
+		"if (replacePage && previousMessages.length === 0) {",
+		"scrollToBottom();",
+		"} else if (latestPage && previousMessages.length === 0) {",
+		"} else if (!latestPage && elements.messageScroll) {",
+		"} else if (elements.messageScroll && (changed || messagesChanged)) {",
+		"const restoreScrollTop = Number(options.restoreScrollTop);",
+		"elements.messageScroll.scrollTop = Number.isFinite(restoreScrollTop)",
+		"scheduleStickyDate();",
+	} {
+		if !strings.Contains(body, required) {
+			t.Errorf("loadMessages missing scroll behavior %q", required)
+		}
+	}
+	if strings.Contains(
+		body,
+		"} else if (elements.messageScroll) {\n        elements.messageScroll.scrollTop = previousTop;",
+	) {
+		t.Fatal("latest refresh must not overwrite scrollTop when the message window is unchanged")
+	}
+}
+
 func TestTelegramClientCompletesMediaSlotWhenPreviewLeavesDocument(t *testing.T) {
 	content, err := os.ReadFile("telegram_client.js")
 	if err != nil {
