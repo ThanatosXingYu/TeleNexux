@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 func TestManagerPersistsHashedCredentials(t *testing.T) {
@@ -206,9 +208,15 @@ func TestManagerAllowsLocalTestPasswords(t *testing.T) {
 	if _, err := userManager.UpdateUser("operator", UserUpdate{Password: &shortPassword}); err != nil {
 		t.Fatalf("UpdateUser() rejected a short local test password: %v", err)
 	}
-	tooLong := strings.Repeat("x", maximumPasswordLength+1)
-	if _, err := userManager.UpdateUser("operator", UserUpdate{Password: &tooLong}); err == nil {
-		t.Fatal("UpdateUser() accepted a password above the request limit")
+	longPassword := strings.Repeat("x", 4096)
+	if _, err := userManager.UpdateUser("operator", UserUpdate{Password: &longPassword}); err != nil {
+		t.Fatalf("UpdateUser() rejected a long local test password: %v", err)
+	}
+	if _, err := userManager.Authenticate("operator", longPassword); err != nil {
+		t.Fatalf("Authenticate() rejected a long local test password: %v", err)
+	}
+	if _, err := userManager.Authenticate("operator", longPassword[:72]); !errors.Is(err, ErrInvalidLogin) {
+		t.Fatalf("Authenticate() truncated long password error = %v, want ErrInvalidLogin", err)
 	}
 	if !manager.Configured() {
 		t.Fatal("test manager should be configured")
@@ -243,6 +251,28 @@ func TestManagerResetPasswordRevokesExistingSessions(t *testing.T) {
 	}
 	if _, err := reloaded.Authenticate("admin", "old-password"); !errors.Is(err, ErrInvalidLogin) {
 		t.Fatalf("old password after reset error = %v, want ErrInvalidLogin", err)
+	}
+}
+
+func TestManagerAcceptsLegacyBcryptCostPrefix(t *testing.T) {
+	manager, err := NewManager(filepath.Join(t.TempDir(), "auth.json"))
+	if err != nil {
+		t.Fatalf("NewManager() error = %v", err)
+	}
+	if err := manager.Setup("admin", "legacy-password"); err != nil {
+		t.Fatalf("Setup() error = %v", err)
+	}
+	legacyHash, err := bcrypt.GenerateFromPassword([]byte("legacy-password"), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatalf("GenerateFromPassword() error = %v", err)
+	}
+	manager.mu.Lock()
+	user := manager.users["admin"]
+	user.PasswordHash = strings.Replace(string(legacyHash), "$2a$", "$2y$", 1)
+	manager.users["admin"] = user
+	manager.mu.Unlock()
+	if _, err := manager.Authenticate("admin", "legacy-password"); err != nil {
+		t.Fatalf("Authenticate() rejected legacy $2y$ bcrypt hash: %v", err)
 	}
 }
 

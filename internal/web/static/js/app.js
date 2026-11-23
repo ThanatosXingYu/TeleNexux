@@ -3287,7 +3287,6 @@
         const password = document.createElement("input");
         password.type = "password";
         password.autocomplete = "new-password";
-        password.maxLength = 128;
         password.placeholder = "输入新密码";
         password.hidden = true;
         password.dataset.authUserPasswordInput = "";
@@ -3340,8 +3339,8 @@
           });
           passwordSave.addEventListener("click", async () => {
             const value = password.value;
-            if (!value || value.length > password.maxLength) {
-              showNotice(authUsersNotice, "密码不能为空，且最多 128 个字符", true);
+            if (!value) {
+              showNotice(authUsersNotice, "密码不能为空", true);
               return;
             }
             passwordSave.disabled = true;

@@ -27,8 +27,6 @@ const (
 	CSRFCookie = "telenexus_csrf"
 	CSRFHeader = "X-CSRF-Token"
 
-	maximumPasswordLength = 128
-
 	RoleAdministrator = "administrator"
 	RoleOperator      = "operator"
 	RoleViewer        = "viewer"
@@ -69,6 +67,11 @@ var (
 )
 
 var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{3,64}$`)
+
+// bcrypt truncates inputs at 72 bytes. Local credentials use a versioned
+// SHA-256 prehash so long development passwords remain fully significant while
+// existing direct bcrypt hashes continue to authenticate.
+const localPasswordHashPrefix = "$telenexus$bcrypt-sha256$"
 
 var knownPermissions = map[string]struct{}{
 	PermissionSession:        {},
@@ -201,13 +204,13 @@ func (m *Manager) Setup(username, password string) error {
 	if err := validatePassword(password); err != nil {
 		return err
 	}
-	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	passwordHash, err := hashLocalPassword(password)
 	if err != nil {
 		return fmt.Errorf("hash administrator password: %w", err)
 	}
 	stored := credentials{Users: []storedUser{{
 		Username:     username,
-		PasswordHash: string(passwordHash),
+		PasswordHash: passwordHash,
 		Role:         RoleAdministrator,
 	}}}
 	if m.path != "" {
@@ -232,10 +235,7 @@ func (m *Manager) ResetPassword(username, password string) error {
 	if err := validatePassword(password); err != nil {
 		return err
 	}
-	passwordHash, err := bcrypt.GenerateFromPassword(
-		[]byte(password),
-		bcrypt.DefaultCost,
-	)
+	passwordHash, err := hashLocalPassword(password)
 	if err != nil {
 		return fmt.Errorf("hash user password: %w", err)
 	}
@@ -246,7 +246,7 @@ func (m *Manager) ResetPassword(username, password string) error {
 	if !exists {
 		return ErrUserNotFound
 	}
-	current.PasswordHash = string(passwordHash)
+	current.PasswordHash = passwordHash
 	next := cloneUsers(m.users)
 	next[username] = current
 	if err := m.persistLocked(next); err != nil {
@@ -271,7 +271,7 @@ func (m *Manager) Authenticate(username, password string) (Principal, error) {
 		_ = bcrypt.CompareHashAndPassword(dummyPasswordHash(), []byte(password))
 		return Principal{}, ErrInvalidLogin
 	}
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
+	if err := compareLocalPassword(user.PasswordHash, password); err != nil {
 		return Principal{}, ErrInvalidLogin
 	}
 	if user.Disabled {
@@ -408,7 +408,7 @@ func (m *Manager) CreateUser(username, password, role string) (User, error) {
 	if !CanAccess(role, PermissionSession) {
 		return User{}, errors.New("不支持的用户角色")
 	}
-	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	passwordHash, err := hashLocalPassword(password)
 	if err != nil {
 		return User{}, fmt.Errorf("hash user password: %w", err)
 	}
@@ -421,7 +421,7 @@ func (m *Manager) CreateUser(username, password, role string) (User, error) {
 	next := cloneUsers(m.users)
 	user := storedUser{
 		Username:     username,
-		PasswordHash: string(passwordHash),
+		PasswordHash: passwordHash,
 		Role:         role,
 	}
 	next[username] = user
@@ -462,14 +462,11 @@ func (m *Manager) UpdateUser(username string, input UserUpdate) (User, error) {
 		if err := validatePassword(*input.Password); err != nil {
 			return User{}, err
 		}
-		passwordHash, err := bcrypt.GenerateFromPassword(
-			[]byte(*input.Password),
-			bcrypt.DefaultCost,
-		)
+		passwordHash, err := hashLocalPassword(*input.Password)
 		if err != nil {
 			return User{}, fmt.Errorf("hash user password: %w", err)
 		}
-		nextUser.PasswordHash = string(passwordHash)
+		nextUser.PasswordHash = passwordHash
 	}
 	next := cloneUsers(m.users)
 	next[username] = nextUser
@@ -691,10 +688,28 @@ func validatePassword(password string) error {
 	if password == "" {
 		return errors.New("密码不能为空")
 	}
-	if len(password) > maximumPasswordLength {
-		return fmt.Errorf("密码最多 %d 个字符", maximumPasswordLength)
-	}
 	return nil
+}
+
+func hashLocalPassword(password string) (string, error) {
+	digest := sha256.Sum256([]byte(password))
+	passwordHash, err := bcrypt.GenerateFromPassword(digest[:], bcrypt.DefaultCost)
+	if err != nil {
+		return "", err
+	}
+	return localPasswordHashPrefix + string(passwordHash), nil
+}
+
+func compareLocalPassword(passwordHash, password string) error {
+	if !strings.HasPrefix(passwordHash, localPasswordHashPrefix) {
+		passwordHash = strings.Replace(passwordHash, "$2y$", "$2a$", 1)
+		return bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(password))
+	}
+	digest := sha256.Sum256([]byte(password))
+	return bcrypt.CompareHashAndPassword(
+		[]byte(strings.TrimPrefix(passwordHash, localPasswordHashPrefix)),
+		digest[:],
+	)
 }
 
 func dummyPasswordHash() []byte {
