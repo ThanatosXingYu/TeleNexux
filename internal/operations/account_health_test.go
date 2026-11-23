@@ -200,7 +200,7 @@ func TestAccountHealthConclusionExplainsMissingCollectionTargets(t *testing.T) {
 
 	conclusion, reason := accountHealthConclusion(capabilities)
 	if conclusion != AccountHealthCollectable ||
-		reason != "账号授权与连接可用；尚未配置启用的采集目标" {
+		reason != "账号授权与实时监听可用；尚未配置启用的采集目标" {
 		t.Fatalf("missing collection target conclusion = %q, %q", conclusion, reason)
 	}
 }

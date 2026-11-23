@@ -620,13 +620,8 @@ func accountHealthConclusion(capabilities AccountCapabilities) (string, string) 
 		}
 	}
 	if capabilities.Collection.Status == AccountCapabilityNotApplicable {
-		switch capabilities.Realtime.Status {
-		case AccountCapabilityHealthy:
+		if capabilities.Realtime.Status == AccountCapabilityHealthy {
 			return AccountHealthCollectable, "账号授权与实时监听可用；尚未配置启用的采集目标"
-		case AccountCapabilityDegraded:
-			return AccountHealthDegraded, capabilities.Realtime.Reason
-		case AccountCapabilityUnavailable:
-			return AccountHealthUncollectable, capabilities.Realtime.Reason
 		}
 		return AccountHealthCollectable, "账号授权与连接可用；尚未配置启用的采集目标"
 	}
