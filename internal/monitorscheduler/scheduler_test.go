@@ -314,7 +314,7 @@ func TestSchedulerEstablishesBaselineBeforeIndexingNewMessages(t *testing.T) {
 	if page.Total != 1 {
 		t.Fatalf("second run indexed %d new messages, want 1", page.Total)
 	}
-	alerts, err := service.ListAlerts(ctx, "pending", 20)
+	alerts, err := service.ListAlerts(ctx, "pending", "", 20)
 	if err != nil {
 		t.Fatalf("ListAlerts() error = %v", err)
 	}

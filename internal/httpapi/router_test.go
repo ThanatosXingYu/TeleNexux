@@ -836,6 +836,33 @@ func TestOperationAuditFiltersUseValidatedParameters(t *testing.T) {
 	}
 }
 
+func TestMonitorAlertsRejectInvalidDeliveryState(t *testing.T) {
+	ctx := context.Background()
+	operationsService, err := operations.Open(ctx, filepath.Join(t.TempDir(), "alert-validation.db"))
+	if err != nil {
+		t.Fatalf("operations.Open() error = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := operationsService.Close(); err != nil {
+			t.Errorf("operations.Close() error = %v", err)
+		}
+	})
+	handler := newTestHandlerWithOperations(
+		&fakeAccountService{},
+		nil,
+		operationsService,
+	)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/monitor/alerts?delivery_state=blocked",
+		nil,
+	))
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body: %s", recorder.Code, recorder.Body.String())
+	}
+}
+
 func TestAuditPageRequiresAuditReadPermission(t *testing.T) {
 	manager, err := auth.NewTestManager("admin", "strong-password-123")
 	if err != nil {

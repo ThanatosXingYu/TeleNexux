@@ -96,7 +96,7 @@ func TestMessagesCreateDeduplicatedAlertsAndRemainSearchable(t *testing.T) {
 	if page.Total != 1 || len(page.Items) != 1 {
 		t.Fatalf("SearchMessages() = %+v", page)
 	}
-	pending, err := service.ListAlerts(ctx, "pending", 20)
+	pending, err := service.ListAlerts(ctx, "pending", "", 20)
 	if err != nil || len(pending) != 1 {
 		t.Fatalf("ListAlerts() = %+v, %v", pending, err)
 	}
@@ -106,7 +106,7 @@ func TestMessagesCreateDeduplicatedAlertsAndRemainSearchable(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateAlert(resolve) error = %v", err)
 	}
-	resolved, err := service.ListAlerts(ctx, "resolved", 20)
+	resolved, err := service.ListAlerts(ctx, "resolved", "", 20)
 	if err != nil || len(resolved) != 1 {
 		t.Fatalf("resolved alerts = %+v, %v", resolved, err)
 	}
@@ -274,7 +274,7 @@ func TestRuleVersionsExclusionsAndPreview(t *testing.T) {
 			t.Fatalf("IngestMessages(%d) error = %v", message.id, err)
 		}
 	}
-	alerts, err := service.ListAlerts(ctx, "", 20)
+	alerts, err := service.ListAlerts(ctx, "", "", 20)
 	if err != nil {
 		t.Fatalf("ListAlerts() error = %v", err)
 	}
@@ -645,7 +645,7 @@ func TestNotificationChannelIsAppliedToRulesAndAlerts(t *testing.T) {
 		!alerts[0].DeliveryAt.Equal(now) {
 		t.Fatalf("IngestMessages() delivery = %+v", alerts[0])
 	}
-	listed, err := service.ListAlerts(ctx, "pending", 20)
+	listed, err := service.ListAlerts(ctx, "pending", "", 20)
 	if err != nil {
 		t.Fatalf("ListAlerts() error = %v", err)
 	}
@@ -654,6 +654,13 @@ func TestNotificationChannelIsAppliedToRulesAndAlerts(t *testing.T) {
 		listed[0].DeliveryAt == nil ||
 		!listed[0].DeliveryAt.Equal(now) {
 		t.Fatalf("ListAlerts() delivery = %+v", listed)
+	}
+	delivered, err := service.ListAlerts(ctx, "pending", "delivered", 20)
+	if err != nil {
+		t.Fatalf("ListAlerts(delivered) error = %v", err)
+	}
+	if len(delivered) != 1 || delivered[0].ID != listed[0].ID {
+		t.Fatalf("ListAlerts(delivered) = %+v", delivered)
 	}
 	var deliveryCount int
 	if err := service.db.QueryRowContext(

@@ -639,13 +639,8 @@
       trigger.classList.toggle("has-unread-notifications", count > 0);
       empty?.toggleAttribute("hidden", items.length > 0);
       if (emptyTitle && emptyCopy) {
-        if (items.length === 0) {
-          emptyTitle.textContent = "暂无新通知";
-          emptyCopy.textContent = "当前没有待处理告警或异常通知投递。";
-        } else {
-          emptyTitle.textContent = "通知读取异常";
-          emptyCopy.textContent = "请稍后重试。";
-        }
+        emptyTitle.textContent = "暂无新通知";
+        emptyCopy.textContent = "当前没有待处理告警或异常通知投递。";
       }
       if (note) {
         const unavailable = String(center?.silence_unavailable_reason || "").trim();
@@ -685,9 +680,21 @@
     };
 
     trigger.addEventListener("click", () => {
-      trigger.setAttribute("aria-expanded", String(panel.hidden));
       if (panel.hidden) {
         load();
+      }
+      trigger.setAttribute("aria-expanded", "true");
+    });
+    document.querySelectorAll("[data-close-panel]").forEach((button) => {
+      button.addEventListener("click", () => {
+        if (panel.contains(button)) {
+          trigger.setAttribute("aria-expanded", "false");
+        }
+      });
+    });
+    panel.addEventListener("click", (event) => {
+      if (event.target === panel) {
+        trigger.setAttribute("aria-expanded", "false");
       }
     });
     document.addEventListener("visibilitychange", () => {
@@ -2115,10 +2122,11 @@
         if (state?.value) {
           query.set("state", state.value);
         }
+        if (delivery?.value) {
+          query.set("delivery_state", delivery.value);
+        }
         const payload = await api(`/api/v1/monitor/alerts?${query}`);
-        const requestedDelivery = delivery?.value || "";
-        const items = (Array.isArray(payload?.items) ? payload.items : [])
-          .filter((alert) => !requestedDelivery || alert.delivery_state === requestedDelivery);
+        const items = Array.isArray(payload?.items) ? payload.items : [];
         list.replaceChildren(...items.map((alert) => {
           const card = element("article", "business-list-item");
           const icon = element("span", "business-row-icon business-row-icon-alert");

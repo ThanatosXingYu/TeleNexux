@@ -2082,18 +2082,38 @@ LEFT JOIN monitor_rules r ON r.id = a.rule_id
 LEFT JOIN notification_channels nc ON nc.id = r.notification_channel_id
 LEFT JOIN notification_deliveries d ON d.alert_id = a.id`
 
-func (s *Service) ListAlerts(ctx context.Context, state string, limit int) ([]Alert, error) {
+func (s *Service) ListAlerts(
+	ctx context.Context,
+	state string,
+	deliveryState string,
+	limit int,
+) ([]Alert, error) {
 	if state != "" && state != "pending" && state != "resolved" {
 		if state != "acknowledged" {
 			return nil, errors.New("alert state must be pending, acknowledged, or resolved")
 		}
 	}
+	if deliveryState != "" {
+		switch deliveryState {
+		case "queued", "failed", "delivered":
+		default:
+			return nil, errors.New("delivery state must be queued, failed, or delivered")
+		}
+	}
 	limit = normalizeLimit(limit, 50, 200)
 	query := selectAlertQuery
-	args := make([]any, 0, 2)
+	conditions := make([]string, 0, 2)
+	args := make([]any, 0, 3)
 	if state != "" {
-		query += " WHERE a.state = ?"
+		conditions = append(conditions, "a.state = ?")
 		args = append(args, state)
+	}
+	if deliveryState != "" {
+		conditions = append(conditions, "d.state = ?")
+		args = append(args, deliveryState)
+	}
+	if len(conditions) > 0 {
+		query += " WHERE " + strings.Join(conditions, " AND ")
 	}
 	query += " ORDER BY a.created_at DESC, a.id DESC LIMIT ?"
 	args = append(args, limit)

@@ -74,7 +74,7 @@ func TestWebhookNotificationQueuesAndCompletesDelivery(t *testing.T) {
 	); err != nil {
 		t.Fatalf("CompleteNotificationDelivery() error = %v", err)
 	}
-	listed, err := service.ListAlerts(ctx, "pending", 20)
+	listed, err := service.ListAlerts(ctx, "pending", "", 20)
 	if err != nil {
 		t.Fatalf("ListAlerts() error = %v", err)
 	}

@@ -216,7 +216,7 @@ type OperationsService interface {
 	DeleteNotificationChannel(ctx context.Context, id int64) error
 	SetRuleEnabled(ctx context.Context, id int64, enabled bool, actor string) error
 	DeleteRule(ctx context.Context, id int64) error
-	ListAlerts(ctx context.Context, state string, limit int) ([]operations.Alert, error)
+	ListAlerts(ctx context.Context, state, deliveryState string, limit int) ([]operations.Alert, error)
 	ListAlertEvents(ctx context.Context, alertID int64, limit int) ([]operations.AlertEvent, error)
 	UpdateAlert(ctx context.Context, id int64, input operations.AlertUpdateInput) (operations.Alert, error)
 	IngestMessages(ctx context.Context, messages []operations.MessageRecord) (int, []operations.Alert, error)
@@ -1101,7 +1101,12 @@ func (a *API) listMonitorAlerts(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	items, err := a.operations.ListAlerts(r.Context(), r.URL.Query().Get("state"), limit)
+	items, err := a.operations.ListAlerts(
+		r.Context(),
+		r.URL.Query().Get("state"),
+		r.URL.Query().Get("delivery_state"),
+		limit,
+	)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_alert_query", err.Error())
 		return

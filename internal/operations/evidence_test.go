@@ -1047,7 +1047,7 @@ func TestDeleteRulePreservesAlertHistory(t *testing.T) {
 	if err := service.DeleteRule(ctx, rule.ID); err != nil {
 		t.Fatalf("DeleteRule() error = %v", err)
 	}
-	alerts, err := service.ListAlerts(ctx, "pending", 20)
+	alerts, err := service.ListAlerts(ctx, "pending", "", 20)
 	if err != nil || len(alerts) != 1 || alerts[0].RuleName != rule.Name {
 		t.Fatalf("alerts after rule deletion = %+v, %v", alerts, err)
 	}
