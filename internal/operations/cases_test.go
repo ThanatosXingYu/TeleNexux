@@ -475,6 +475,99 @@ DELETE FROM notification_deliveries WHERE alert_id = ?`, batch.Alerts[0].ID); er
 	}
 }
 
+func TestCaseSourceChainsResolveMixedExistingReferences(t *testing.T) {
+	ctx := context.Background()
+	service := newTestService(t)
+	now := time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+	if _, err := service.CreateRule(ctx, "Mixed chain", 10, "user", 88, "Contact", []string{"login"}); err != nil {
+		t.Fatalf("CreateRule() error = %v", err)
+	}
+	batch, err := service.IngestBatch(ctx, IngestBatchInput{
+		BatchID:   "mixed-source-batch",
+		Source:    "test",
+		AccountID: 10,
+		PeerType:  "user",
+		PeerID:    88,
+		PeerTitle: "Contact",
+		Complete:  true,
+		Messages: []MessageRecord{{
+			AccountID: 10,
+			PeerType:  "user",
+			PeerID:    88,
+			PeerTitle: "Contact",
+			MessageID: 21,
+			Sender:    "Contact",
+			Text:      "login code 654321",
+			SentAt:    now,
+		}},
+	})
+	if err != nil || len(batch.Alerts) != 1 {
+		t.Fatalf("IngestBatch() = %+v, %v", batch, err)
+	}
+	events, err := service.ListEvidenceEvents(ctx, 10, "user", 88, 21, 10)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("ListEvidenceEvents() = %+v, %v", events, err)
+	}
+	created, err := service.CreateCase(ctx, CaseCreateInput{Title: "Mixed chain", Actor: "operator"})
+	if err != nil {
+		t.Fatalf("CreateCase() error = %v", err)
+	}
+	for _, input := range []CaseReferenceInput{
+		{
+			Kind:            CaseReferenceEvidence,
+			EvidenceEventID: events[0].EventID,
+			Label:           "Evidence",
+			Actor:           "operator",
+		},
+		{
+			Kind:    CaseReferenceBatch,
+			BatchID: "mixed-source-batch",
+			Label:   "Batch",
+			Actor:   "operator",
+		},
+		{
+			Kind:    CaseReferenceAlert,
+			AlertID: batch.Alerts[0].ID,
+			Label:   "Alert",
+			Actor:   "operator",
+		},
+	} {
+		if _, err := service.AddCaseReference(ctx, created.ID, input); err != nil {
+			t.Fatalf("AddCaseReference(%s) error = %v", input.Kind, err)
+		}
+	}
+	detail, err := service.GetCase(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetCase() error = %v", err)
+	}
+	if len(detail.SourceChains) != 3 {
+		t.Fatalf("source chains = %+v", detail.SourceChains)
+	}
+	chains := make(map[string]CaseSourceChain, len(detail.SourceChains))
+	for _, chain := range detail.SourceChains {
+		if chain.DataState != "available" {
+			t.Fatalf("source chain %s state = %+v", chain.Kind, chain)
+		}
+		chains[chain.Kind] = chain
+	}
+	if chain := chains[CaseReferenceEvidence]; chain.Evidence.EventID != events[0].EventID ||
+		chain.Batch.ID != "mixed-source-batch" ||
+		chain.Rule.ID == 0 ||
+		chain.Delivery.State != "delivered" {
+		t.Fatalf("evidence chain = %+v", chain)
+	}
+	if chain := chains[CaseReferenceBatch]; chain.Batch.ID != "mixed-source-batch" ||
+		!chain.Batch.Available {
+		t.Fatalf("batch chain = %+v", chain)
+	}
+	if chain := chains[CaseReferenceAlert]; chain.Rule.ID == 0 ||
+		chain.Delivery.State != "delivered" ||
+		chain.Batch.ID != "mixed-source-batch" {
+		t.Fatalf("alert chain = %+v", chain)
+	}
+}
+
 func TestCaseRejectsInvalidAndDuplicateReferences(t *testing.T) {
 	ctx := context.Background()
 	service := newTestService(t)

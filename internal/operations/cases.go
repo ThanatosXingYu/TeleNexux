@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -906,13 +907,19 @@ func (s *Service) listCaseSourceChains(
 	if err != nil {
 		return nil, err
 	}
+	sourcePresence, err := s.loadCaseSourcePresence(
+		ctx,
+		evidenceIDs,
+		setKeys(batches),
+		alertIDs,
+	)
+	if err != nil {
+		return nil, err
+	}
 
 	chains := make([]CaseSourceChain, 0, len(references))
 	for _, reference := range references {
-		state, err := s.loadCaseSourceState(ctx, reference)
-		if err != nil {
-			return nil, err
-		}
+		state := sourcePresence.state(reference)
 		if reference.DataState == "missing" {
 			state = "missing"
 		}
@@ -1035,46 +1042,94 @@ func caseSourceReason(kind, state string) string {
 	}
 }
 
-func (s *Service) loadCaseSourceState(
+func (s *Service) loadCaseSourcePresence(
 	ctx context.Context,
-	reference CaseReference,
-) (string, error) {
+	evidenceIDs []any,
+	batchIDs []any,
+	alertIDs []any,
+) (caseSourcePresence, error) {
+	presence := caseSourcePresence{
+		Evidence: make(map[string]struct{}, len(evidenceIDs)),
+		Batches:  make(map[string]struct{}, len(batchIDs)),
+		Alerts:   make(map[int64]struct{}, len(alertIDs)),
+	}
+	queries := make([]string, 0, 3)
+	args := make([]any, 0, len(evidenceIDs)+len(batchIDs)+len(alertIDs))
+	if len(evidenceIDs) > 0 {
+		queries = append(queries, `
+SELECT 'evidence', event_id FROM evidence_events
+WHERE event_id IN (`+placeholders(len(evidenceIDs))+`)`)
+		args = append(args, evidenceIDs...)
+	}
+	if len(batchIDs) > 0 {
+		queries = append(queries, `
+SELECT 'batch', batch_id FROM ingestion_batches
+WHERE batch_id IN (`+placeholders(len(batchIDs))+`)`)
+		args = append(args, batchIDs...)
+	}
+	if len(alertIDs) > 0 {
+		queries = append(queries, `
+SELECT 'alert', CAST(id AS TEXT) FROM monitor_alerts
+WHERE id IN (`+placeholders(len(alertIDs))+`)`)
+		args = append(args, alertIDs...)
+	}
+	if len(queries) == 0 {
+		return presence, nil
+	}
+	rows, err := s.db.QueryContext(ctx, strings.Join(queries, " UNION ALL "), args...)
+	if err != nil {
+		return caseSourcePresence{}, fmt.Errorf("check case source presence: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var kind, key string
+		if err := rows.Scan(&kind, &key); err != nil {
+			return caseSourcePresence{}, fmt.Errorf("scan case source presence: %w", err)
+		}
+		switch kind {
+		case CaseReferenceEvidence:
+			presence.Evidence[key] = struct{}{}
+		case CaseReferenceBatch:
+			presence.Batches[key] = struct{}{}
+		case CaseReferenceAlert:
+			id, err := strconv.ParseInt(key, 10, 64)
+			if err != nil {
+				return caseSourcePresence{}, fmt.Errorf("parse case source alert ID: %w", err)
+			}
+			presence.Alerts[id] = struct{}{}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return caseSourcePresence{}, fmt.Errorf("iterate case source presence: %w", err)
+	}
+	return presence, nil
+}
+
+type caseSourcePresence struct {
+	Evidence map[string]struct{}
+	Batches  map[string]struct{}
+	Alerts   map[int64]struct{}
+}
+
+func (presence caseSourcePresence) state(reference CaseReference) string {
 	switch reference.Kind {
 	case CaseReferenceEvidence:
-		var exists int
-		err := s.db.QueryRowContext(ctx, `
-SELECT 1 FROM evidence_events WHERE event_id = ?`, reference.EvidenceEventID).Scan(&exists)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "stale", nil
+		if _, ok := presence.Evidence[reference.EvidenceEventID]; ok {
+			return "available"
 		}
-		if err != nil {
-			return "", fmt.Errorf("check case source evidence: %w", err)
-		}
-		return "available", nil
+		return "stale"
 	case CaseReferenceBatch:
-		var exists int
-		err := s.db.QueryRowContext(ctx, `
-SELECT 1 FROM ingestion_batches WHERE batch_id = ?`, reference.BatchID).Scan(&exists)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "stale", nil
+		if _, ok := presence.Batches[reference.BatchID]; ok {
+			return "available"
 		}
-		if err != nil {
-			return "", fmt.Errorf("check case source batch: %w", err)
-		}
-		return "available", nil
+		return "stale"
 	case CaseReferenceAlert:
-		var exists int
-		err := s.db.QueryRowContext(ctx, `
-SELECT 1 FROM monitor_alerts WHERE id = ?`, reference.AlertID).Scan(&exists)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "stale", nil
+		if _, ok := presence.Alerts[reference.AlertID]; ok {
+			return "available"
 		}
-		if err != nil {
-			return "", fmt.Errorf("check case source alert: %w", err)
-		}
-		return "available", nil
+		return "stale"
 	default:
-		return "missing", nil
+		return "missing"
 	}
 }
 
