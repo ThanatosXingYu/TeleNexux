@@ -233,6 +233,7 @@ type OperationsService interface {
 		actor string,
 	) (operations.CaseMutation, error)
 	ListAlerts(ctx context.Context, state, deliveryState string, limit int) ([]operations.Alert, error)
+	GetAlert(ctx context.Context, id int64) (operations.Alert, error)
 	ListAlertEvents(ctx context.Context, alertID int64, limit int) ([]operations.AlertEvent, error)
 	UpdateAlert(ctx context.Context, id int64, input operations.AlertUpdateInput) (operations.Alert, error)
 	IngestMessages(ctx context.Context, messages []operations.MessageRecord) (int, []operations.Alert, error)
@@ -453,6 +454,8 @@ func (a *API) Handler() http.Handler {
 		a.requireAPIPermission(auth.PermissionMonitorRead, a.getMonitorBatch))
 	mux.HandleFunc("GET /api/v1/monitor/alerts",
 		a.requireAPIPermission(auth.PermissionMonitorRead, a.listMonitorAlerts))
+	mux.HandleFunc("GET /api/v1/monitor/alerts/{id}",
+		a.requireAPIPermission(auth.PermissionMonitorRead, a.getMonitorAlert))
 	mux.HandleFunc("GET /api/v1/monitor/alerts/{id}/events",
 		a.requireAPIPermission(auth.PermissionMonitorRead, a.listMonitorAlertEvents))
 	mux.HandleFunc(
@@ -1153,6 +1156,27 @@ func (a *API) listMonitorAlerts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (a *API) getMonitorAlert(w http.ResponseWriter, r *http.Request) {
+	if !a.prepareOperations(w) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	item, err := a.operations.GetAlert(r.Context(), id)
+	if errors.Is(err, operations.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "alert_not_found", "告警记录不存在")
+		return
+	}
+	if err != nil {
+		a.logger.Error("get monitor alert", "alert_id", id, "error", err)
+		writeError(w, http.StatusInternalServerError, "alert_read_failed", "无法读取告警记录")
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
 }
 
 func (a *API) listMonitorAlertEvents(w http.ResponseWriter, r *http.Request) {

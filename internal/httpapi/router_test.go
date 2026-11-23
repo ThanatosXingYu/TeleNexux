@@ -3138,6 +3138,88 @@ func TestMonitorAlertUpdateUsesAuthenticatedActor(t *testing.T) {
 	}
 }
 
+func TestMonitorAlertDetailHandlesFoundAndMissingAlerts(t *testing.T) {
+	ctx := context.Background()
+	operationsService, err := operations.Open(
+		ctx,
+		filepath.Join(t.TempDir(), "alert-detail.db"),
+	)
+	if err != nil {
+		t.Fatalf("open operations service: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := operationsService.Close(); err != nil {
+			t.Errorf("operations.Close() error = %v", err)
+		}
+	})
+	now := time.Now().UTC()
+	if _, err := operationsService.CreateRule(
+		ctx,
+		"detail alerts",
+		7,
+		"chat",
+		42,
+		"Ops",
+		[]string{"urgent"},
+	); err != nil {
+		t.Fatalf("CreateRule() error = %v", err)
+	}
+	_, alerts, err := operationsService.IngestMessages(ctx, []operations.MessageRecord{{
+		AccountID: 7,
+		PeerType:  "chat",
+		PeerID:    42,
+		PeerTitle: "Ops",
+		MessageID: 701,
+		Text:      "urgent detail",
+		SentAt:    now,
+	}})
+	if err != nil {
+		t.Fatalf("IngestMessages() error = %v", err)
+	}
+	if len(alerts) != 1 {
+		t.Fatalf("alerts = %+v, want 1", alerts)
+	}
+	handler := newTestHandlerWithOperations(&fakeAccountService{}, nil, operationsService)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(
+		http.MethodGet,
+		fmt.Sprintf("/api/v1/monitor/alerts/%d", alerts[0].ID),
+		nil,
+	))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("alert detail status = %d; body: %s", recorder.Code, recorder.Body.String())
+	}
+	var detail operations.Alert
+	if err := json.NewDecoder(recorder.Body).Decode(&detail); err != nil {
+		t.Fatalf("decode alert detail: %v", err)
+	}
+	if detail.ID != alerts[0].ID || detail.State != "pending" {
+		t.Fatalf("alert detail = %+v", detail)
+	}
+
+	missing := httptest.NewRecorder()
+	handler.ServeHTTP(missing, httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/monitor/alerts/99999",
+		nil,
+	))
+	if missing.Code != http.StatusNotFound ||
+		!strings.Contains(missing.Body.String(), `"alert_not_found"`) {
+		t.Fatalf("missing alert response = %d %s", missing.Code, missing.Body.String())
+	}
+
+	invalid := httptest.NewRecorder()
+	handler.ServeHTTP(invalid, httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/monitor/alerts/not-a-number",
+		nil,
+	))
+	if invalid.Code != http.StatusBadRequest ||
+		!strings.Contains(invalid.Body.String(), `"invalid_id"`) {
+		t.Fatalf("invalid alert response = %d %s", invalid.Code, invalid.Body.String())
+	}
+}
+
 func TestInvestigationCaseAPIUsesAuditedActorAndScopedPermissions(t *testing.T) {
 	ctx := context.Background()
 	operationsService, err := operations.Open(
