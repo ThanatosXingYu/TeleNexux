@@ -277,7 +277,8 @@
         item.collection_state === "failed" ? "，采集失败"
           : item.collection_state === "gap" ? "，存在采集缺口"
             : item.collection_state === "partial" ? "，部分批次未完成"
-              : ""
+              : item.collection_state === "empty" ? "，尚无采集批次"
+                : ""
       }`;
       const pair = element("div", "report-chart-pair");
       for (const [className, count] of [
@@ -297,7 +298,13 @@
       );
       column.append(valuesCopy, pair, element("small", "", formatDay(item.date)));
       if (item.collection_state && item.collection_state !== "normal") {
-        column.append(element("span", "report-chart-gap", "采集缺口"));
+        column.append(
+          element(
+            "span",
+            "report-chart-gap",
+            item.collection_state === "empty" ? "尚无采集" : "采集缺口",
+          ),
+        );
       }
       chart.append(column);
     });
@@ -3465,6 +3472,7 @@
   const collectionStateBadge = (state, batches) => {
     const labels = {
       normal: "采集正常",
+      empty: "尚无采集",
       partial: "部分完成",
       failed: "采集失败",
       gap: "存在缺口",
@@ -3486,6 +3494,7 @@
     const state = collection?.state || dataState || "normal";
     const stateLabels = {
       normal: "可信",
+      empty: "尚无依据",
       partial: "部分不完整",
       failed: "存在失败",
       gap: "存在缺口",
@@ -3494,17 +3503,29 @@
     if (badge) {
       badge.className = state === "normal"
         ? "badge badge-green"
-        : state === "partial"
-          ? "badge badge-orange"
-          : "badge badge-red";
+        : state === "empty"
+          ? "badge badge-neutral"
+          : state === "partial"
+            ? "badge badge-orange"
+            : "badge badge-red";
       badge.textContent = stateLabels[state] || "未知";
     }
-    setText("[data-report-integrity-title]", state === "normal"
-      ? "本周期采集完整"
-      : "本周期存在采集不完整");
-    setText("[data-report-integrity-copy]", state === "normal"
-      ? "当前趋势基于完整采集批次，可用于观察消息量变化。"
-      : `当前趋势可能受采集失败或缺口影响。仍有部分数据可查看，但不应直接解释为业务量变化。${state === "gap" ? "请优先检查失败窗口与重试状态。" : "请检查对应批次并完成补采。"}`);
+    setText(
+      "[data-report-integrity-title]",
+      state === "normal"
+        ? "本周期采集完整"
+        : state === "empty"
+          ? "本周期尚无采集依据"
+          : "本周期存在采集不完整",
+    );
+    setText(
+      "[data-report-integrity-copy]",
+      state === "normal"
+        ? "当前趋势基于完整采集批次，可用于观察消息量变化。"
+        : state === "empty"
+          ? "所选时间范围内没有采集批次，当前消息数量不能用于判断采集是否完整。"
+          : `当前趋势可能受采集失败或缺口影响。仍有部分数据可查看，但不应直接解释为业务量变化。${state === "gap" ? "请优先检查失败窗口与重试状态。" : "请检查对应批次并完成补采。"}`,
+    );
     setText("[data-report-batch-count]", Number(collection?.batch_count) || 0);
     setText("[data-report-completed-batches]", Number(collection?.completed_batches) || 0);
     setText(

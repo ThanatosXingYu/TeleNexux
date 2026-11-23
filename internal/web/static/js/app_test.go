@@ -32,6 +32,8 @@ func TestScriptUsesOnlyReferencedControls(t *testing.T) {
 		`document.querySelector("[data-open-search]")`,
 		`focusableElements`,
 		`openPanelState`,
+		`["verification", "最近校验"]`,
+		`health-checked-at`,
 		`closePanels(true)`,
 		`settingsForm.querySelector(`,
 		`formValue(authUserCreate, "password")`,

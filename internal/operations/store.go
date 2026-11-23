@@ -2760,7 +2760,11 @@ func (s *Service) BuildReport(ctx context.Context, days int) (Report, error) {
 		}
 		collectionState := collection.dayState[currentDate]
 		if collectionState == "" {
-			collectionState = "normal"
+			if collection.dayBatches[currentDate] == 0 {
+				collectionState = "empty"
+			} else {
+				collectionState = "normal"
+			}
 		}
 		compareByDay = append(compareByDay, ReportDay{
 			Date:              currentDate,
@@ -2946,6 +2950,8 @@ WHERE started_at >= ? AND started_at < ?
 	}
 
 	switch {
+	case result.summary.BatchCount == 0:
+		result.summary.State = "empty"
 	case result.summary.FailedBatches > 0:
 		result.summary.State = "failed"
 	case result.summary.FailureWindows > 0:

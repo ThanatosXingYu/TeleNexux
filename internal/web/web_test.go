@@ -36,6 +36,33 @@ func TestDashboardRendersSharedLayout(t *testing.T) {
 	}
 }
 
+func TestSearchItemsIncludeGroupContextAndPermissions(t *testing.T) {
+	items := searchItems(navigation("/accounts"))
+	labels := make(map[string]string, len(items))
+	for _, item := range items {
+		labels[item.Path] = item.Label
+	}
+	if labels["/accounts/groups"] != "账号管理 · 账号分组" {
+		t.Fatalf("account group search item = %q", labels["/accounts/groups"])
+	}
+	if labels["/system/audit"] != "系统管理 · 操作审计" {
+		t.Fatalf("audit search item = %q", labels["/system/audit"])
+	}
+	viewerNavigation := navigation("/", Session{
+		Actor: "reader",
+		Role:  "viewer",
+		Permissions: []string{
+			"case:read", "account:read", "monitor:read", "message:read",
+			"report:read", "settings:read", "health:read",
+		},
+	})
+	for _, item := range searchItems(viewerNavigation) {
+		if item.Path == "/system/audit" {
+			t.Fatal("viewer search items exposed a route without audit permission")
+		}
+	}
+}
+
 func TestEveryNavigationPageRenders(t *testing.T) {
 	handler := newTestHandler(t)
 	for _, page := range pages {
@@ -505,7 +532,14 @@ func TestAccountsTableKeepsAccountColumnShape(t *testing.T) {
 			t.Fatalf("accounts table is missing %q", expected)
 		}
 	}
-	if strings.Contains(body, `<th>最近校验</th>`) {
+	accountTable := body
+	if start := strings.Index(body, `<table class="accounts-table`); start >= 0 {
+		accountTable = body[start:]
+		if end := strings.Index(accountTable, "</table>"); end >= 0 {
+			accountTable = accountTable[:end]
+		}
+	}
+	if strings.Contains(accountTable, `<th>最近校验</th>`) {
 		t.Fatal("accounts table must keep verification time inside the action column")
 	}
 	if strings.Contains(body, `class="accounts-table" data`) {

@@ -3131,7 +3131,7 @@ a {
 }
 
 .account-health-table {
-  min-width: 1040px;
+  min-width: 1150px;
   table-layout: fixed;
 }
 
@@ -3144,7 +3144,8 @@ a {
 .account-health-table th:nth-child(7),
 .account-health-table th:nth-child(8),
 .account-health-table th:nth-child(9),
-.account-health-table th:nth-child(10) {
+.account-health-table th:nth-child(10),
+.account-health-table th:nth-child(11) {
   width: 111px;
 }
 

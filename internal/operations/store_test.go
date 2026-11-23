@@ -120,7 +120,8 @@ func TestMessagesCreateDeduplicatedAlertsAndRemainSearchable(t *testing.T) {
 	if len(report.CompareByDay) != 7 ||
 		report.CompareByDay[6].Date != "2026-11-20" ||
 		report.CompareByDay[6].Count != 1 ||
-		report.DataState == "" {
+		report.DataState != "partial" ||
+		report.CompareByDay[6].CollectionState != "partial" {
 		t.Fatalf("BuildReport() comparison = %+v", report)
 	}
 }

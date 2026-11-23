@@ -31,6 +31,28 @@ INSERT INTO monitor_rules (
 		t.Fatalf("seed health rule: %v", err)
 	}
 	if _, err := service.db.ExecContext(ctx, `
+INSERT INTO monitor_rules (
+	id, name, account_id, peer_type, peer_id, peer_title,
+	keywords_json, exclude_keywords_json, cooldown_seconds,
+	notification_channel_id, owner, enabled, last_message_id,
+	created_at, updated_at
+) VALUES (2, 'Healthy target', 7, 'chat', 43, 'Healthy', '[]', '[]', 0, 1,
+	'tester', 1, 0, ?, ?)`,
+		now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano),
+	); err != nil {
+		t.Fatalf("seed second health rule: %v", err)
+	}
+	if _, err := service.db.ExecContext(ctx, `
+INSERT INTO monitor_checkpoints (
+	account_id, peer_type, peer_id, last_message_id, last_success_at,
+	consecutive_failures, last_error, backlog_detected, updated_at
+) VALUES (7, 'chat', 43, 0, ?, 0, '', 0, ?)`,
+		now.Add(-2*time.Minute).Format(time.RFC3339Nano),
+		now.Add(-2*time.Minute).Format(time.RFC3339Nano),
+	); err != nil {
+		t.Fatalf("seed healthy collection target: %v", err)
+	}
+	if _, err := service.db.ExecContext(ctx, `
 INSERT INTO monitor_checkpoints (
 	account_id, peer_type, peer_id, last_message_id, last_success_at,
 	consecutive_failures, last_error, backlog_detected, updated_at

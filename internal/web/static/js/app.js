@@ -1035,6 +1035,7 @@
   };
   const accountCapabilityColumns = [
     ["authorization", "授权"],
+    ["verification", "最近校验"],
     ["connectivity", "连接"],
     ["realtime", "监听"],
     ["proxy", "代理"],
@@ -1096,6 +1097,15 @@
       reason.title = capability.reason;
       wrapper.append(reason);
     }
+    if (capability?.checked_at) {
+      const checked = element(
+        "small",
+        "health-checked-at",
+        `校验时间 ${formatAccountDate(capability.checked_at)}`,
+      );
+      checked.title = capability.checked_at;
+      wrapper.append(checked);
+    }
     return wrapper;
   };
 
@@ -1117,7 +1127,7 @@
     if (items.length === 0) {
       const row = document.createElement("tr");
       const cell = tableCell("当前没有可检查的账号。");
-      cell.colSpan = 10;
+      cell.colSpan = 11;
       cell.className = "health-empty-cell";
       row.append(cell);
       accountHealthBody.append(row);
