@@ -3172,6 +3172,21 @@ func TestInvestigationCaseAPIUsesAuditedActorAndScopedPermissions(t *testing.T) 
 		!strings.Contains(detailRecorder.Body.String(), `"created"`) {
 		t.Fatalf("viewer detail = %d %s", detailRecorder.Code, detailRecorder.Body.String())
 	}
+	if !strings.Contains(detailRecorder.Body.String(), `"source_chains":[]`) &&
+		!strings.Contains(detailRecorder.Body.String(), `"source_chains":null`) {
+		t.Fatalf("viewer detail missing source_chains: %s", detailRecorder.Body.String())
+	}
+
+	anonymousDetail := httptest.NewRecorder()
+	handler.ServeHTTP(anonymousDetail, httptest.NewRequest(
+		http.MethodGet,
+		fmt.Sprintf("/api/v1/cases/%d", mutation.Case.ID),
+		nil,
+	))
+	if anonymousDetail.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous case detail = %d; body: %s",
+			anonymousDetail.Code, anonymousDetail.Body.String())
+	}
 
 	writeRequest := httptest.NewRequest(
 		http.MethodPatch,
@@ -3254,6 +3269,127 @@ func TestInvestigationCaseAPIUsesAuditedActorAndScopedPermissions(t *testing.T) 
 	if casePageRecorder.Code != http.StatusOK {
 		t.Fatalf("viewer case page = %d %s",
 			casePageRecorder.Code, casePageRecorder.Body.String())
+	}
+}
+
+func TestInvestigationCaseSourceChainAPIDoesNotExposeEvidenceContent(t *testing.T) {
+	ctx := context.Background()
+	operationsService, err := operations.Open(
+		ctx,
+		filepath.Join(t.TempDir(), "case-source-chain-api.db"),
+	)
+	if err != nil {
+		t.Fatalf("operations.Open() error = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := operationsService.Close(); err != nil {
+			t.Errorf("operations.Close() error = %v", err)
+		}
+	})
+	now := time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC)
+	if _, err := operationsService.CreateRule(
+		ctx,
+		"Source chain",
+		7,
+		"chat",
+		42,
+		"Operations",
+		[]string{"urgent"},
+	); err != nil {
+		t.Fatalf("CreateRule() error = %v", err)
+	}
+	batch, err := operationsService.IngestBatch(ctx, operations.IngestBatchInput{
+		BatchID:   "api-source-chain-batch",
+		Source:    "test",
+		AccountID: 7,
+		PeerType:  "chat",
+		PeerID:    42,
+		PeerTitle: "Operations",
+		Complete:  true,
+		Messages: []operations.MessageRecord{{
+			AccountID: 7,
+			PeerType:  "chat",
+			PeerID:    42,
+			PeerTitle: "Operations",
+			MessageID: 101,
+			Sender:    "Alice",
+			Text:      "sensitive message body",
+			SentAt:    now,
+			Media: operations.MediaRecord{
+				Type:          "document",
+				FileReference: "secret-file-reference",
+				AccessHash:    987654,
+			},
+		}},
+	})
+	if err != nil || batch.Events != 1 {
+		t.Fatalf("IngestBatch() = %+v, %v", batch, err)
+	}
+	events, err := operationsService.ListEvidenceEvents(ctx, 7, "chat", 42, 101, 10)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("ListEvidenceEvents() = %+v, %v", events, err)
+	}
+	created, err := operationsService.CreateCase(ctx, operations.CaseCreateInput{
+		Title: "Source chain",
+		Actor: "operator",
+	})
+	if err != nil {
+		t.Fatalf("CreateCase() error = %v", err)
+	}
+	if _, err := operationsService.AddCaseReference(ctx, created.ID, operations.CaseReferenceInput{
+		Kind:            operations.CaseReferenceEvidence,
+		EvidenceEventID: events[0].EventID,
+		Actor:           "operator",
+	}); err != nil {
+		t.Fatalf("AddCaseReference() error = %v", err)
+	}
+
+	manager, token, csrf := testAuthentication()
+	webHandler, err := web.New()
+	if err != nil {
+		t.Fatalf("web.New() error = %v", err)
+	}
+	handler := New(
+		&fakeAccountService{},
+		&fakeTelegramAuthService{},
+		nil,
+		nil,
+		manager,
+		webHandler.Handler(),
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		nil,
+		operationsService,
+		nil,
+	).Handler()
+	authenticated := authenticatedTestHandler{next: handler, token: token, csrf: csrf}
+	recorder := httptest.NewRecorder()
+	authenticated.ServeHTTP(recorder, httptest.NewRequest(
+		http.MethodGet,
+		fmt.Sprintf("/api/v1/cases/%d", created.ID),
+		nil,
+	))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("case detail status = %d; body: %s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	for _, sensitive := range []string{
+		"sensitive message body",
+		"secret-file-reference",
+		"access_hash",
+		"file_reference",
+		"channel_url",
+		"config_json",
+	} {
+		if strings.Contains(body, sensitive) {
+			t.Fatalf("source chain leaked %q: %s", sensitive, body)
+		}
+	}
+	if !strings.Contains(body, `"source_chains"`) ||
+		!strings.Contains(body, `"content_sha256"`) ||
+		!strings.Contains(body, `"payload_sha256"`) ||
+		!strings.Contains(body, `"schema_version":4`) ||
+		!strings.Contains(body, `"delivery"`) {
+		t.Fatalf("source chain response = %s", body)
 	}
 }
 

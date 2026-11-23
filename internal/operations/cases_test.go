@@ -230,6 +230,64 @@ func TestCaseReferencesUseImmutableSourceAndSoftRemoval(t *testing.T) {
 		detail.References[0].EvidenceEventID != events[0].EventID {
 		t.Fatalf("case references = %+v", detail.References)
 	}
+	if len(detail.SourceChains) != 1 {
+		t.Fatalf("case source chains = %+v", detail.SourceChains)
+	}
+	chain := detail.SourceChains[0]
+	if chain.Kind != CaseReferenceEvidence ||
+		chain.DataState != "available" ||
+		chain.Evidence.EventID != events[0].EventID ||
+		chain.Evidence.EventType != "message" ||
+		chain.Evidence.Version != 1 ||
+		chain.Evidence.BatchID != "case-batch" ||
+		chain.Evidence.ContentSHA256 != events[0].ContentSHA256 ||
+		chain.Evidence.SchemaVersion != events[0].SchemaVersion ||
+		!chain.Batch.Available ||
+		chain.Batch.ID != "case-batch" ||
+		chain.Batch.Status != "completed" ||
+		chain.Batch.PayloadSHA256 == "" ||
+		chain.Account.ID != 7 ||
+		chain.Account.DataState != "unknown" ||
+		!chain.Conversation.Available ||
+		!chain.Message.Available ||
+		chain.Rule.Version != rule.Version ||
+		chain.Rule.Name != rule.Name ||
+		chain.Delivery.State != "delivered" ||
+		chain.Delivery.Attempts != 1 {
+		t.Fatalf("complete source chain = %+v", chain)
+	}
+	if _, err := service.IngestBatch(ctx, IngestBatchInput{
+		BatchID:   "case-batch-edit",
+		Source:    "test",
+		AccountID: 7,
+		PeerType:  "chat",
+		PeerID:    42,
+		PeerTitle: "Operations",
+		Complete:  true,
+		Messages: []MessageRecord{{
+			AccountID: 7,
+			PeerType:  "chat",
+			PeerID:    42,
+			PeerTitle: "Operations",
+			MessageID: 101,
+			Sender:    "Alice",
+			Text:      "urgent login code updated",
+			SentAt:    now.Add(time.Minute),
+		}},
+	}); err != nil {
+		t.Fatalf("IngestBatch(edit) error = %v", err)
+	}
+	detail, err = service.GetCase(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetCase(after edit) error = %v", err)
+	}
+	chain = detail.SourceChains[0]
+	if chain.Evidence.EventID != events[0].EventID ||
+		chain.Evidence.ContentSHA256 != events[0].ContentSHA256 ||
+		chain.Evidence.LaterEventID == "" ||
+		chain.Evidence.LaterVersion != 2 {
+		t.Fatalf("historical evidence anchor = %+v", chain.Evidence)
+	}
 	removed, err := service.RemoveCaseReference(
 		ctx,
 		created.ID,
@@ -337,6 +395,83 @@ DELETE FROM evidence_events WHERE event_id = ?`, events[0].EventID,
 		detail.References[0].Available ||
 		detail.References[0].DataState != "stale" {
 		t.Fatalf("stale reference = %+v", detail.References)
+	}
+	if len(detail.SourceChains) != 1 ||
+		detail.SourceChains[0].DataState != "stale" ||
+		detail.SourceChains[0].Evidence.Available ||
+		detail.SourceChains[0].Evidence.ContentSHA256 != "" ||
+		detail.SourceChains[0].Evidence.EventID != events[0].EventID ||
+		detail.SourceChains[0].Evidence.BatchID != "stale-batch" ||
+		!detail.SourceChains[0].Batch.Available ||
+		!strings.Contains(detail.SourceChains[0].Reason, "留存清理") {
+		t.Fatalf("stale source chain = %+v", detail.SourceChains)
+	}
+}
+
+func TestCaseSourceChainsAggregateAlertWithoutDelivery(t *testing.T) {
+	ctx := context.Background()
+	service := newTestService(t)
+	now := time.Date(2026, 11, 24, 13, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+	rule, err := service.CreateRule(ctx, "Alert chain", 9, "user", 77, "Contact", []string{"login"})
+	if err != nil {
+		t.Fatalf("CreateRule() error = %v", err)
+	}
+	batch, err := service.IngestBatch(ctx, IngestBatchInput{
+		BatchID:   "alert-chain-batch",
+		Source:    "test",
+		AccountID: 9,
+		PeerType:  "user",
+		PeerID:    77,
+		PeerTitle: "Contact",
+		Complete:  true,
+		Messages: []MessageRecord{{
+			AccountID: 9,
+			PeerType:  "user",
+			PeerID:    77,
+			PeerTitle: "Contact",
+			MessageID: 12,
+			Sender:    "Contact",
+			Text:      "login code",
+			SentAt:    now,
+		}},
+	})
+	if err != nil || len(batch.Alerts) != 1 {
+		t.Fatalf("IngestBatch() = %+v, %v", batch, err)
+	}
+	if _, err := service.db.ExecContext(ctx, `
+DELETE FROM notification_deliveries WHERE alert_id = ?`, batch.Alerts[0].ID); err != nil {
+		t.Fatalf("remove delivery: %v", err)
+	}
+	created, err := service.CreateCase(ctx, CaseCreateInput{Title: "Alert chain", Actor: "operator"})
+	if err != nil {
+		t.Fatalf("CreateCase() error = %v", err)
+	}
+	if _, err := service.AddCaseReference(ctx, created.ID, CaseReferenceInput{
+		Kind:    CaseReferenceAlert,
+		AlertID: batch.Alerts[0].ID,
+		Actor:   "operator",
+	}); err != nil {
+		t.Fatalf("AddCaseReference(alert) error = %v", err)
+	}
+	detail, err := service.GetCase(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetCase() error = %v", err)
+	}
+	if len(detail.SourceChains) != 1 {
+		t.Fatalf("source chains = %+v", detail.SourceChains)
+	}
+	chain := detail.SourceChains[0]
+	if chain.Kind != CaseReferenceAlert ||
+		chain.Rule.ID != rule.ID ||
+		chain.Rule.Version != batch.Alerts[0].RuleVersion ||
+		chain.Rule.Name != rule.Name ||
+		chain.Delivery.Available ||
+		chain.Delivery.DataState != "missing" ||
+		chain.Delivery.State != "" ||
+		chain.Batch.ID != "alert-chain-batch" ||
+		!chain.Batch.Available {
+		t.Fatalf("alert source chain = %+v", chain)
 	}
 }
 

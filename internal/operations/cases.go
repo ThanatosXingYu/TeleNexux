@@ -108,9 +108,93 @@ type CaseReference struct {
 }
 
 type CaseDetail struct {
-	Case       Case            `json:"case"`
-	Events     []CaseEvent     `json:"events"`
-	References []CaseReference `json:"references"`
+	Case         Case              `json:"case"`
+	Events       []CaseEvent       `json:"events"`
+	References   []CaseReference   `json:"references"`
+	SourceChains []CaseSourceChain `json:"source_chains"`
+}
+
+type CaseSourceChain struct {
+	ReferenceID  int64              `json:"reference_id"`
+	Kind         string             `json:"kind"`
+	Label        string             `json:"label"`
+	DataState    string             `json:"data_state"`
+	Account      CaseSourceAccount  `json:"account"`
+	Conversation CaseSourcePeer     `json:"conversation"`
+	Message      CaseSourceMessage  `json:"message"`
+	Evidence     CaseSourceEvidence `json:"evidence"`
+	Batch        CaseSourceBatch    `json:"batch"`
+	Rule         CaseSourceRule     `json:"rule"`
+	Delivery     CaseSourceDelivery `json:"delivery"`
+	Reason       string             `json:"reason,omitempty"`
+}
+
+type CaseSourceAccount struct {
+	ID          int64  `json:"id"`
+	DisplayName string `json:"display_name"`
+	Username    string `json:"username"`
+	PhoneNumber string `json:"phone_number"`
+	Available   bool   `json:"available"`
+	DataState   string `json:"data_state"`
+}
+
+type CaseSourcePeer struct {
+	Type      string `json:"type"`
+	ID        int64  `json:"id"`
+	Title     string `json:"title"`
+	Available bool   `json:"available"`
+	DataState string `json:"data_state"`
+}
+
+type CaseSourceMessage struct {
+	ID        int    `json:"id"`
+	Available bool   `json:"available"`
+	DataState string `json:"data_state"`
+}
+
+type CaseSourceEvidence struct {
+	EventID       string     `json:"event_id"`
+	EventType     string     `json:"event_type"`
+	Version       int        `json:"version"`
+	BatchID       string     `json:"batch_id"`
+	ObservedAt    *time.Time `json:"observed_at,omitempty"`
+	ContentSHA256 string     `json:"content_sha256"`
+	SchemaVersion int        `json:"schema_version"`
+	LaterEventID  string     `json:"later_event_id,omitempty"`
+	LaterVersion  int        `json:"later_version,omitempty"`
+	Available     bool       `json:"available"`
+	DataState     string     `json:"data_state"`
+}
+
+type CaseSourceBatch struct {
+	ID            string     `json:"id"`
+	Source        string     `json:"source"`
+	Status        string     `json:"status"`
+	StartedAt     *time.Time `json:"started_at,omitempty"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
+	PayloadSHA256 string     `json:"payload_sha256"`
+	Available     bool       `json:"available"`
+	DataState     string     `json:"data_state"`
+}
+
+type CaseSourceRule struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Version   int    `json:"version"`
+	Available bool   `json:"available"`
+	DataState string `json:"data_state"`
+}
+
+type CaseSourceDelivery struct {
+	ID            int64      `json:"id"`
+	State         string     `json:"state"`
+	Attempts      int        `json:"attempts"`
+	LastAttemptAt *time.Time `json:"last_attempt_at,omitempty"`
+	DeliveredAt   *time.Time `json:"delivered_at,omitempty"`
+	NextAttemptAt *time.Time `json:"next_attempt_at,omitempty"`
+	Error         string     `json:"error,omitempty"`
+	Available     bool       `json:"available"`
+	DataState     string     `json:"data_state"`
 }
 
 type CaseMutation struct {
@@ -211,7 +295,16 @@ func (s *Service) GetCase(ctx context.Context, id int64) (CaseDetail, error) {
 	if err != nil {
 		return CaseDetail{}, err
 	}
-	return CaseDetail{Case: item, Events: events, References: references}, nil
+	sourceChains, err := s.listCaseSourceChains(ctx, references)
+	if err != nil {
+		return CaseDetail{}, err
+	}
+	return CaseDetail{
+		Case:         item,
+		Events:       events,
+		References:   references,
+		SourceChains: sourceChains,
+	}, nil
 }
 
 func (s *Service) UpdateCase(ctx context.Context, id int64, input CaseUpdateInput) (Case, error) {
@@ -738,6 +831,524 @@ func scanCaseReference(row scanner) (CaseReference, error) {
 	}
 	item.Available, item.DataState = caseReferenceState(item.RemovedAt, sourceExists == 1)
 	return item, nil
+}
+
+func (s *Service) listCaseSourceChains(
+	ctx context.Context,
+	references []CaseReference,
+) ([]CaseSourceChain, error) {
+	if len(references) == 0 {
+		return []CaseSourceChain{}, nil
+	}
+	accountIDs := make([]any, 0, len(references))
+	accountSeen := make(map[int64]struct{}, len(references))
+	batches := make(map[string]struct{}, len(references))
+	evidenceIDs := make([]any, 0, len(references))
+	alertIDs := make([]any, 0, len(references))
+	for _, reference := range references {
+		if reference.AccountID > 0 {
+			if _, exists := accountSeen[reference.AccountID]; !exists {
+				accountSeen[reference.AccountID] = struct{}{}
+				accountIDs = append(accountIDs, reference.AccountID)
+			}
+		}
+		if reference.BatchID != "" {
+			batches[reference.BatchID] = struct{}{}
+		}
+		if reference.EvidenceEventID != "" {
+			evidenceIDs = append(evidenceIDs, reference.EvidenceEventID)
+		}
+		if reference.AlertID > 0 {
+			alertIDs = append(alertIDs, reference.AlertID)
+		}
+	}
+
+	accounts, err := s.loadCaseSourceAccounts(ctx, accountIDs)
+	if err != nil {
+		return nil, err
+	}
+	evidenceItems, err := s.loadCaseSourceEvidence(ctx, evidenceIDs)
+	if err != nil {
+		return nil, err
+	}
+	batchItems, err := s.loadCaseSourceBatches(ctx, setKeys(batches))
+	if err != nil {
+		return nil, err
+	}
+	alerts, err := s.loadCaseSourceAlerts(ctx, alertIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	chains := make([]CaseSourceChain, 0, len(references))
+	for _, reference := range references {
+		state, err := s.loadCaseSourceState(ctx, reference)
+		if err != nil {
+			return nil, err
+		}
+		if reference.DataState == "missing" {
+			state = "missing"
+		}
+		chain := CaseSourceChain{
+			ReferenceID: reference.ID,
+			Kind:        reference.Kind,
+			Label:       reference.Label,
+			DataState:   state,
+			Reason:      caseSourceReason(reference.Kind, state),
+		}
+		account, accountFound := accounts[reference.AccountID]
+		chain.Account = account
+		if !accountFound {
+			chain.Account = CaseSourceAccount{ID: reference.AccountID}
+			switch {
+			case reference.AccountID <= 0:
+				chain.Account.DataState = "missing"
+			default:
+				chain.Account.DataState = "unknown"
+			}
+		}
+		conversationAvailable := reference.PeerType != "" && reference.PeerID > 0
+		chain.Conversation = CaseSourcePeer{
+			Type:      reference.PeerType,
+			ID:        reference.PeerID,
+			Available: conversationAvailable,
+			DataState: stateForPresence(conversationAvailable),
+		}
+		chain.Message = CaseSourceMessage{
+			ID:        reference.MessageID,
+			Available: reference.MessageID > 0,
+			DataState: stateForPresence(reference.MessageID > 0),
+		}
+		switch reference.Kind {
+		case CaseReferenceEvidence:
+			chain.Evidence = evidenceItems[reference.EvidenceEventID]
+			if chain.Evidence.EventID == "" {
+				chain.Evidence = CaseSourceEvidence{
+					EventID:   reference.EvidenceEventID,
+					BatchID:   reference.BatchID,
+					DataState: "stale",
+				}
+			}
+			chain.Batch = batchItems[reference.BatchID]
+			if alert, alertErr := s.latestCaseSourceAlertForMessage(
+				ctx,
+				reference.AccountID,
+				reference.PeerType,
+				reference.PeerID,
+				reference.MessageID,
+			); alertErr != nil {
+				return nil, alertErr
+			} else if alert.ID > 0 {
+				chain.Rule = alert.Rule
+				chain.Delivery = alert.Delivery
+			}
+		case CaseReferenceBatch:
+			chain.Batch = batchItems[reference.BatchID]
+		case CaseReferenceAlert:
+			chain.Batch = batchItems[reference.BatchID]
+			if alert := alerts[reference.AlertID]; alert.ID > 0 {
+				chain.Rule = alert.Rule
+				chain.Delivery = alert.Delivery
+			}
+		}
+		if chain.Batch.ID == "" && reference.BatchID != "" {
+			chain.Batch = CaseSourceBatch{
+				ID:        reference.BatchID,
+				Available: false,
+				DataState: state,
+			}
+		}
+		if chain.Rule.ID == 0 && reference.AlertID > 0 {
+			chain.Rule = CaseSourceRule{
+				Available: false,
+				DataState: "missing",
+			}
+			chain.Delivery = CaseSourceDelivery{
+				Available: false,
+				DataState: "missing",
+			}
+		}
+		if chain.Batch.ID == "" && chain.Batch.DataState == "" {
+			chain.Batch.Available = false
+			chain.Batch.DataState = "unknown"
+		}
+		if chain.Rule.ID == 0 && chain.Rule.DataState == "" {
+			chain.Rule.Available = false
+			chain.Rule.DataState = "unknown"
+		}
+		if chain.Delivery.ID == 0 && chain.Delivery.DataState == "" {
+			chain.Delivery.Available = false
+			chain.Delivery.DataState = "unknown"
+		}
+		chains = append(chains, chain)
+	}
+	return chains, nil
+}
+
+func stateForPresence(present bool) string {
+	if present {
+		return "available"
+	}
+	return "missing"
+}
+
+func caseSourceReason(kind, state string) string {
+	switch state {
+	case "missing":
+		return "案件引用已被移除。"
+	case "stale":
+		if kind == CaseReferenceEvidence {
+			return "引用的证据事件已不存在，可能已被留存清理；当前消息投影不能替代历史证据。"
+		}
+		return "引用的来源已不存在，可能已被清理。"
+	case "available":
+		return ""
+	default:
+		return "来源状态无法确认。"
+	}
+}
+
+func (s *Service) loadCaseSourceState(
+	ctx context.Context,
+	reference CaseReference,
+) (string, error) {
+	switch reference.Kind {
+	case CaseReferenceEvidence:
+		var exists int
+		err := s.db.QueryRowContext(ctx, `
+SELECT 1 FROM evidence_events WHERE event_id = ?`, reference.EvidenceEventID).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "stale", nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("check case source evidence: %w", err)
+		}
+		return "available", nil
+	case CaseReferenceBatch:
+		var exists int
+		err := s.db.QueryRowContext(ctx, `
+SELECT 1 FROM ingestion_batches WHERE batch_id = ?`, reference.BatchID).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "stale", nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("check case source batch: %w", err)
+		}
+		return "available", nil
+	case CaseReferenceAlert:
+		var exists int
+		err := s.db.QueryRowContext(ctx, `
+SELECT 1 FROM monitor_alerts WHERE id = ?`, reference.AlertID).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "stale", nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("check case source alert: %w", err)
+		}
+		return "available", nil
+	default:
+		return "missing", nil
+	}
+}
+
+func setKeys(items map[string]struct{}) []any {
+	keys := make([]any, 0, len(items))
+	for key := range items {
+		keys = append(keys, key)
+	}
+	return keys
+}
+
+type caseSourceAlert struct {
+	ID       int64
+	Rule     CaseSourceRule
+	Delivery CaseSourceDelivery
+}
+
+func (s *Service) loadCaseSourceAccounts(
+	ctx context.Context,
+	ids []any,
+) (map[int64]CaseSourceAccount, error) {
+	items := make(map[int64]CaseSourceAccount, len(ids))
+	if len(ids) == 0 {
+		return items, nil
+	}
+	query := `
+SELECT id, display_name, username, phone_number
+FROM accounts WHERE id IN (` + placeholders(len(ids)) + `)`
+	rows, err := s.db.QueryContext(ctx, query, ids...)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "no such table") {
+			return items, nil
+		}
+		return nil, fmt.Errorf("load case source accounts: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var item CaseSourceAccount
+		if err := rows.Scan(&item.ID, &item.DisplayName, &item.Username, &item.PhoneNumber); err != nil {
+			return nil, fmt.Errorf("scan case source account: %w", err)
+		}
+		item.Available = true
+		item.DataState = "available"
+		items[item.ID] = item
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate case source accounts: %w", err)
+	}
+	return items, nil
+}
+
+func (s *Service) loadCaseSourceEvidence(
+	ctx context.Context,
+	ids []any,
+) (map[string]CaseSourceEvidence, error) {
+	items := make(map[string]CaseSourceEvidence, len(ids))
+	if len(ids) == 0 {
+		return items, nil
+	}
+	query := `
+SELECT e.event_id, e.event_type, e.version, e.batch_id, e.observed_at, e.content_sha256, e.schema_version,
+	COALESCE(later.event_id, ''), COALESCE(later.version, 0)
+FROM evidence_events e
+LEFT JOIN evidence_events later
+	ON later.sequence = (
+		SELECT MAX(latest.sequence)
+		FROM evidence_events latest
+		WHERE latest.account_id = e.account_id
+			AND latest.peer_type = e.peer_type
+			AND latest.peer_id = e.peer_id
+			AND latest.message_id = e.message_id
+			AND latest.sequence > e.sequence
+	)
+WHERE e.event_id IN (` + placeholders(len(ids)) + `)`
+	rows, err := s.db.QueryContext(ctx, query, ids...)
+	if err != nil {
+		return nil, fmt.Errorf("load case source evidence: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			item       CaseSourceEvidence
+			observedAt string
+		)
+		if err := rows.Scan(
+			&item.EventID,
+			&item.EventType,
+			&item.Version,
+			&item.BatchID,
+			&observedAt,
+			&item.ContentSHA256,
+			&item.SchemaVersion,
+			&item.LaterEventID,
+			&item.LaterVersion,
+		); err != nil {
+			return nil, fmt.Errorf("scan case source evidence: %w", err)
+		}
+		item.ObservedAt, err = optionalRFC3339(observedAt)
+		if err != nil {
+			return nil, fmt.Errorf("parse case source evidence time: %w", err)
+		}
+		item.Available = true
+		item.DataState = "available"
+		items[item.EventID] = item
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate case source evidence: %w", err)
+	}
+	return items, nil
+}
+
+func (s *Service) loadCaseSourceBatches(
+	ctx context.Context,
+	ids []any,
+) (map[string]CaseSourceBatch, error) {
+	items := make(map[string]CaseSourceBatch, len(ids))
+	if len(ids) == 0 {
+		return items, nil
+	}
+	query := `
+SELECT batch_id, source, status, started_at, finished_at, payload_sha256
+FROM ingestion_batches WHERE batch_id IN (` + placeholders(len(ids)) + `)`
+	rows, err := s.db.QueryContext(ctx, query, ids...)
+	if err != nil {
+		return nil, fmt.Errorf("load case source batches: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			item                  CaseSourceBatch
+			startedAt, finishedAt string
+		)
+		if err := rows.Scan(
+			&item.ID,
+			&item.Source,
+			&item.Status,
+			&startedAt,
+			&finishedAt,
+			&item.PayloadSHA256,
+		); err != nil {
+			return nil, fmt.Errorf("scan case source batch: %w", err)
+		}
+		item.StartedAt, err = optionalRFC3339(startedAt)
+		if err != nil {
+			return nil, fmt.Errorf("parse case source batch start: %w", err)
+		}
+		item.FinishedAt, err = optionalRFC3339(finishedAt)
+		if err != nil {
+			return nil, fmt.Errorf("parse case source batch finish: %w", err)
+		}
+		item.Available = true
+		item.DataState = "available"
+		items[item.ID] = item
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate case source batches: %w", err)
+	}
+	return items, nil
+}
+
+func (s *Service) loadCaseSourceAlerts(
+	ctx context.Context,
+	ids []any,
+) (map[int64]caseSourceAlert, error) {
+	items := make(map[int64]caseSourceAlert, len(ids))
+	if len(ids) == 0 {
+		return items, nil
+	}
+	query := `
+SELECT a.id, a.rule_id, COALESCE(rv.name, COALESCE(r.name, '')), a.rule_version,
+	COALESCE(d.id, 0), COALESCE(d.state, ''), COALESCE(d.attempt_count, 0),
+	COALESCE(d.last_attempt_at, ''), COALESCE(d.delivered_at, ''),
+	COALESCE(d.next_attempt_at, ''), COALESCE(d.error_text, '')
+FROM monitor_alerts a
+LEFT JOIN monitor_rules r ON r.id = a.rule_id
+LEFT JOIN monitor_rule_versions rv
+	ON rv.rule_id = a.rule_id AND rv.version = a.rule_version
+LEFT JOIN notification_deliveries d ON d.alert_id = a.id
+WHERE a.id IN (` + placeholders(len(ids)) + `)`
+	rows, err := s.db.QueryContext(ctx, query, ids...)
+	if err != nil {
+		return nil, fmt.Errorf("load case source alerts: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			item                                caseSourceAlert
+			lastAttempt, delivered, nextAttempt string
+		)
+		if err := rows.Scan(
+			&item.ID,
+			&item.Rule.ID,
+			&item.Rule.Name,
+			&item.Rule.Version,
+			&item.Delivery.ID,
+			&item.Delivery.State,
+			&item.Delivery.Attempts,
+			&lastAttempt,
+			&delivered,
+			&nextAttempt,
+			&item.Delivery.Error,
+		); err != nil {
+			return nil, fmt.Errorf("scan case source alert: %w", err)
+		}
+		item.Rule.Available = true
+		item.Rule.DataState = "available"
+		if item.Delivery.ID > 0 {
+			item.Delivery.Available = true
+			item.Delivery.DataState = "available"
+		} else {
+			item.Delivery.DataState = "missing"
+		}
+		item.Delivery.LastAttemptAt, err = optionalRFC3339(lastAttempt)
+		if err != nil {
+			return nil, fmt.Errorf("parse case source delivery attempt: %w", err)
+		}
+		item.Delivery.DeliveredAt, err = optionalRFC3339(delivered)
+		if err != nil {
+			return nil, fmt.Errorf("parse case source delivery time: %w", err)
+		}
+		item.Delivery.NextAttemptAt, err = optionalRFC3339(nextAttempt)
+		if err != nil {
+			return nil, fmt.Errorf("parse case source next delivery: %w", err)
+		}
+		items[item.ID] = item
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate case source alerts: %w", err)
+	}
+	return items, nil
+}
+
+func (s *Service) latestCaseSourceAlertForMessage(
+	ctx context.Context,
+	accountID int64,
+	peerType string,
+	peerID int64,
+	messageID int,
+) (caseSourceAlert, error) {
+	if accountID <= 0 || peerType == "" || peerID <= 0 || messageID <= 0 {
+		return caseSourceAlert{}, nil
+	}
+	var alert caseSourceAlert
+	var (
+		lastAttempt, delivered, nextAttempt string
+	)
+	err := s.db.QueryRowContext(ctx, `
+SELECT a.id, a.rule_id, COALESCE(rv.name, COALESCE(r.name, '')), a.rule_version,
+	COALESCE(d.id, 0), COALESCE(d.state, ''), COALESCE(d.attempt_count, 0),
+	COALESCE(d.last_attempt_at, ''), COALESCE(d.delivered_at, ''),
+	COALESCE(d.next_attempt_at, ''), COALESCE(d.error_text, '')
+FROM monitor_alerts a
+LEFT JOIN monitor_rules r ON r.id = a.rule_id
+LEFT JOIN monitor_rule_versions rv
+	ON rv.rule_id = a.rule_id AND rv.version = a.rule_version
+LEFT JOIN notification_deliveries d ON d.alert_id = a.id
+WHERE a.account_id = ? AND a.peer_type = ? AND a.peer_id = ? AND a.message_id = ?
+ORDER BY a.created_at DESC, a.id DESC
+LIMIT 1`,
+		accountID,
+		peerType,
+		peerID,
+		messageID,
+	).Scan(
+		&alert.ID,
+		&alert.Rule.ID,
+		&alert.Rule.Name,
+		&alert.Rule.Version,
+		&alert.Delivery.ID,
+		&alert.Delivery.State,
+		&alert.Delivery.Attempts,
+		&lastAttempt,
+		&delivered,
+		&nextAttempt,
+		&alert.Delivery.Error,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return caseSourceAlert{}, nil
+	}
+	if err != nil {
+		return caseSourceAlert{}, fmt.Errorf("load evidence source alert: %w", err)
+	}
+	alert.Rule.Available = true
+	alert.Rule.DataState = "available"
+	if alert.Delivery.ID == 0 {
+		alert.Delivery.DataState = "missing"
+		return alert, nil
+	}
+	alert.Delivery.Available = true
+	alert.Delivery.DataState = "available"
+	alert.Delivery.LastAttemptAt, _ = optionalRFC3339(lastAttempt)
+	alert.Delivery.DeliveredAt, _ = optionalRFC3339(delivered)
+	alert.Delivery.NextAttemptAt, _ = optionalRFC3339(nextAttempt)
+	return alert, nil
+}
+
+func placeholders(count int) string {
+	if count <= 0 {
+		return ""
+	}
+	return strings.TrimSuffix(strings.Repeat("?, ", count), ", ")
 }
 
 func resolveCaseReference(ctx context.Context, tx *sql.Tx, input CaseReferenceInput) (CaseReference, error) {
