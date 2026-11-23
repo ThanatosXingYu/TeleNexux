@@ -2,6 +2,7 @@
 <section class="account-toolbar" aria-label="报表筛选">
   <div class="account-toolbar-summary">
     <span><strong data-report-total>—</strong> 条索引消息</span>
+    <span data-report-change>与上一周期对比待读取</span>
     <label class="inline-filter">
       <span>范围</span>
       <select data-report-days>
@@ -24,10 +25,32 @@
   </div>
 </section>
 
+<section class="report-integrity" data-report-integrity aria-label="采集完整性">
+  <div class="report-integrity-heading">
+    <span class="badge badge-neutral" data-report-integrity-state>读取中</span>
+    <strong data-report-integrity-title>正在核对采集完整性</strong>
+  </div>
+  <p class="muted" data-report-integrity-copy>完整性结果会说明当前趋势能否用于判断业务变化。</p>
+  <dl class="report-integrity-facts">
+    <div><dt>采集批次</dt><dd data-report-batch-count>—</dd></div>
+    <div><dt>完整批次</dt><dd data-report-completed-batches>—</dd></div>
+    <div><dt>部分 / 失败</dt><dd data-report-incomplete-batches>—</dd></div>
+    <div><dt>受影响目标</dt><dd data-report-affected-targets>—</dd></div>
+    <div><dt>最近缺口</dt><dd data-report-last-incomplete>—</dd></div>
+  </dl>
+</section>
+
 <div class="business-overview-grid">
   <section class="card">
     <div class="card-header">
-      <h2>每日消息量</h2>
+      <div>
+        <h2>每日消息量周期对比</h2>
+        <span class="report-chart-legend" aria-label="图表图例">
+          <span><i class="report-legend-mark current"></i>当前周期</span>
+          <span><i class="report-legend-mark previous"></i>上一周期</span>
+          <span><i class="report-legend-mark gap"></i>采集缺口</span>
+        </span>
+      </div>
       <span class="muted" data-report-generated>读取中</span>
     </div>
     <div class="business-chart business-chart-large" data-report-chart>
@@ -46,7 +69,7 @@
   <div class="card-header"><h2>每日明细</h2></div>
   <div class="business-table-wrap" data-report-table-wrap hidden>
     <table class="business-table">
-      <thead><tr><th>日期</th><th>消息数</th></tr></thead>
+      <thead><tr><th>当前日期</th><th>当前消息数</th><th>上一周期</th><th>上期消息数</th><th>采集完整性</th></tr></thead>
       <tbody data-report-table-body></tbody>
     </table>
   </div>

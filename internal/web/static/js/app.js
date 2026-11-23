@@ -749,7 +749,7 @@
   const formatAccountDate = (value) => {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) {
-      return "—";
+      return "暂无记录";
     }
     return new Intl.DateTimeFormat("zh-CN", {
       year: "numeric",
@@ -3104,7 +3104,14 @@
     const authUsersBody = document.querySelector("[data-auth-users-body]");
     const authUserRefresh = document.querySelector("[data-auth-user-refresh]");
     const authUserCreate = document.querySelector("[data-auth-user-create]");
-    const readOnlySettingsTabs = new Set(["page", "display", "device", "security", "status"]);
+    const accessRoles = document.querySelector("[data-access-roles]");
+    const accessNotice = document.querySelector("[data-access-notice]");
+    const accessAuditSummary = document.querySelector("[data-access-audit-summary]");
+    const accessAuditBody = document.querySelector("[data-access-audit-body]");
+    const accessAuditNotice = document.querySelector("[data-access-audit-notice]");
+    const accessAuditRefresh = document.querySelector("[data-access-audit-refresh]");
+    const accessAuditLink = document.querySelector(".access-audit-link");
+    const readOnlySettingsTabs = new Set(["page", "display", "device", "security", "access", "status"]);
 
     const activateSettingsTab = (name, updateURL = false) => {
       settingsTabs.forEach((button) => {
@@ -3222,6 +3229,174 @@
       administrator: "管理员",
       operator: "操作员",
       viewer: "只读查看者",
+    };
+
+    const roleScopes = {
+      administrator: "全部资源；可维护用户、配置、留存、审计与调查",
+      operator: "账号、会话、监控与调查；不能修改用户、留存或读取审计",
+      viewer: "只读查看账号、监控、消息、报表与调查",
+    };
+    const permissionLabels = {
+      "audit:read": "读取操作审计",
+      "case:read": "读取调查案件",
+      "case:write": "创建和修改调查案件",
+      "chat:operate": "转发和删除 Telegram 消息",
+      "chat:read": "读取账号会话和消息",
+      "account:write": "维护账号与重新授权",
+      "message:write": "删除消息和重建全文索引",
+      "monitor:operate": "处理告警和重试通知",
+      "monitor:write": "修改监控规则与任务",
+      "retention:read": "读取法律保留",
+      "retention:write": "修改法律保留",
+      "settings:write": "修改系统运行配置",
+      "user:write": "维护本地用户和角色",
+    };
+    const auditActionLabels = {
+      DELETE: "删除",
+      PATCH: "修改",
+      POST: "创建或执行",
+      PUT: "更新",
+    };
+    const auditResourceLabels = {
+      account: "账号",
+      account_group: "账号分组",
+      api: "系统接口",
+      case: "调查案件",
+      chat: "会话",
+      legal_hold: "法律保留",
+      monitor_alert: "监控告警",
+      monitor_rule: "监控规则",
+      notification_delivery: "通知投递",
+      user: "本地用户",
+    };
+
+    const renderAccessRoles = (session) => {
+      if (!accessRoles) {
+        return;
+      }
+      const currentRole = String(session?.role || "");
+      const currentPermissions = Array.isArray(session?.permissions)
+        ? new Set(session.permissions)
+        : new Set();
+      accessRoles.replaceChildren(...Object.entries(roleLabels).map(([role, label]) => {
+        const card = element("article", "access-role-card");
+        const heading = element("div", "access-role-heading");
+        heading.append(
+          element("strong", "", label),
+          element(
+            "span",
+            role === currentRole ? "badge badge-blue" : "badge badge-neutral",
+            role === currentRole ? "当前角色" : role,
+          ),
+        );
+        card.append(
+          heading,
+          element("p", "", roleScopes[role] || "服务端未授予额外资源范围。"),
+        );
+        const granted = Object.entries(permissionLabels)
+          .filter(([permission]) => (
+            role === currentRole ? currentPermissions.has(permission) : false
+          ))
+          .map(([, label]) => label);
+        if (role === currentRole) {
+          card.append(element(
+            "small",
+            "",
+            granted.length ? `当前可执行：${granted.join("、")}` : "当前角色没有敏感操作权限。",
+          ));
+        }
+        return card;
+      }));
+      showNotice(
+        accessNotice,
+        currentRole
+          ? `当前登录角色：${roleLabels[currentRole] || currentRole}。权限以服务端会话为准。`
+          : "无法读取当前登录角色。",
+        !currentRole,
+      );
+    };
+
+    const renderAccessAudit = (payload) => {
+      const items = Array.isArray(payload?.items) ? payload.items.slice(0, 8) : [];
+      if (accessAuditBody) {
+        accessAuditBody.replaceChildren(...items.map((item) => {
+          const row = document.createElement("tr");
+          const time = document.createElement("td");
+          time.textContent = formatAccountDate(item.occurred_at);
+          const actor = document.createElement("td");
+          actor.textContent = item.actor || "未知操作人";
+          const role = document.createElement("td");
+          role.textContent = roleLabels[item.role] || item.role || "未知角色";
+          const resource = document.createElement("td");
+          const resourceType = auditResourceLabels[item.resource_type] || item.resource_type || "系统接口";
+          resource.textContent = `${auditActionLabels[item.method] || item.method || "访问"} · ${resourceType}${item.resource_id ? ` ${item.resource_id}` : ""}`;
+          const outcome = document.createElement("td");
+          const outcomeLabel = item.outcome === "success"
+            ? "成功"
+            : item.outcome === "denied" ? "拒绝" : "失败";
+          outcome.append(element(
+            "span",
+            item.outcome === "success" ? "badge badge-blue" : "badge badge-red",
+            outcomeLabel,
+          ));
+          row.append(time, actor, role, resource, outcome);
+          return row;
+        }));
+        if (!items.length) {
+          const row = document.createElement("tr");
+          const cell = document.createElement("td");
+          cell.colSpan = 5;
+          cell.textContent = "暂无最近敏感操作。";
+          row.append(cell);
+          accessAuditBody.replaceChildren(row);
+        }
+      }
+      if (accessAuditSummary) {
+        accessAuditSummary.textContent = items.length
+          ? `最近 ${items.length} 条创建、修改、删除或权限相关操作`
+          : "暂无最近敏感操作";
+      }
+    };
+
+    const loadAccessAudit = async () => {
+      if (!accessAuditBody) {
+        return;
+      }
+      accessAuditRefresh?.setAttribute("disabled", "");
+      showNotice(accessAuditNotice);
+      try {
+        const [created, updated, removed] = await Promise.all([
+          requestJSON("/api/v1/audit/events?limit=8&method=POST"),
+          requestJSON("/api/v1/audit/events?limit=8&method=PATCH"),
+          requestJSON("/api/v1/audit/events?limit=8&method=DELETE"),
+        ]);
+        const payload = {
+          items: [
+            ...(Array.isArray(created?.items) ? created.items : []),
+            ...(Array.isArray(updated?.items) ? updated.items : []),
+            ...(Array.isArray(removed?.items) ? removed.items : []),
+          ]
+            .sort((left, right) => new Date(right.occurred_at) - new Date(left.occurred_at))
+            .slice(0, 8),
+        };
+        renderAccessAudit(payload);
+        accessAuditLink?.removeAttribute("hidden");
+      } catch (error) {
+        if (error.status === 403) {
+          accessAuditLink?.setAttribute("hidden", "");
+          accessAuditRefresh?.setAttribute("hidden", "");
+          if (accessAuditSummary) {
+            accessAuditSummary.textContent = "当前角色无权读取操作审计。";
+          }
+          if (accessAuditBody) {
+            accessAuditBody.replaceChildren();
+          }
+          return;
+        }
+        showNotice(accessAuditNotice, error.message, true);
+      } finally {
+        accessAuditRefresh?.removeAttribute("disabled");
+      }
     };
 
     const renderAuthUsers = (payload) => {
@@ -3388,6 +3563,10 @@
     };
 
     authUserRefresh?.addEventListener("click", loadAuthUsers);
+    accessAuditRefresh?.addEventListener("click", loadAccessAudit);
+    accessAuditLink?.addEventListener("click", () => {
+      window.location.assign("/system/audit");
+    });
     authUserCreate?.addEventListener("submit", async (event) => {
       event.preventDefault();
       const data = new FormData(authUserCreate);
@@ -3503,5 +3682,9 @@
     loadSettings();
     loadHealth();
     loadAuthUsers();
+    requestJSON("/api/v1/auth/session")
+      .then(renderAccessRoles)
+      .catch((error) => showNotice(accessNotice, error.message, true));
+    loadAccessAudit();
   }
 })();

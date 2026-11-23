@@ -243,12 +243,42 @@ type AccountCount struct {
 	Count     int   `json:"count"`
 }
 
+type ReportDay struct {
+	Date              string `json:"date"`
+	Count             int    `json:"count"`
+	PreviousDate      string `json:"previous_date"`
+	PreviousCount     int    `json:"previous_count"`
+	CollectionState   string `json:"collection_state"`
+	CollectionBatches int    `json:"collection_batches"`
+}
+
+type ReportCollection struct {
+	State               string     `json:"state"`
+	BatchCount          int        `json:"batch_count"`
+	CompletedBatches    int        `json:"completed_batches"`
+	PartialBatches      int        `json:"partial_batches"`
+	FailedBatches       int        `json:"failed_batches"`
+	FailureWindows      int        `json:"failure_windows"`
+	AffectedTargets     int        `json:"affected_targets"`
+	LastIncompleteAt    *time.Time `json:"last_incomplete_at,omitempty"`
+	HasCollectionGap    bool       `json:"has_collection_gap"`
+	CurrentPeriodStart  time.Time  `json:"current_period_start"`
+	CurrentPeriodEnd    time.Time  `json:"current_period_end"`
+	PreviousPeriodStart time.Time  `json:"previous_period_start"`
+	PreviousPeriodEnd   time.Time  `json:"previous_period_end"`
+}
+
 type Report struct {
-	Days        int            `json:"days"`
-	Total       int            `json:"total"`
-	ByDay       []DailyCount   `json:"by_day"`
-	ByAccount   []AccountCount `json:"by_account"`
-	GeneratedAt time.Time      `json:"generated_at"`
+	Days          int              `json:"days"`
+	Total         int              `json:"total"`
+	PreviousTotal int              `json:"previous_total"`
+	ChangePercent *float64         `json:"change_percent,omitempty"`
+	ByDay         []DailyCount     `json:"by_day"`
+	CompareByDay  []ReportDay      `json:"compare_by_day"`
+	ByAccount     []AccountCount   `json:"by_account"`
+	Collection    ReportCollection `json:"collection"`
+	DataState     string           `json:"data_state"`
+	GeneratedAt   time.Time        `json:"generated_at"`
 }
 
 type Dashboard struct {
@@ -2589,58 +2619,244 @@ func (s *Service) BuildReport(ctx context.Context, days int) (Report, error) {
 	if days > 90 {
 		days = 90
 	}
-	since := s.now().UTC().AddDate(0, 0, -days+1).Truncate(24 * time.Hour)
+	now := s.now().UTC()
+	currentStart := now.AddDate(0, 0, -days+1).Truncate(24 * time.Hour)
+	currentEnd := currentStart.AddDate(0, 0, days)
+	previousStart := currentStart.AddDate(0, 0, -days)
+	previousEnd := currentStart
+	currentCounts, err := s.reportDailyCounts(ctx, currentStart, currentEnd)
+	if err != nil {
+		return Report{}, err
+	}
+	previousCounts, err := s.reportDailyCounts(ctx, previousStart, previousEnd)
+	if err != nil {
+		return Report{}, err
+	}
+	byAccount, err := s.reportAccountCounts(ctx, currentStart, currentEnd)
+	if err != nil {
+		return Report{}, err
+	}
+	collection, err := s.reportCollection(ctx, currentStart, currentEnd, days)
+	if err != nil {
+		return Report{}, err
+	}
+
+	byDay := make([]DailyCount, 0, len(currentCounts))
+	compareByDay := make([]ReportDay, 0, days)
+	total := 0
+	previousTotal := 0
+	for index := 0; index < days; index++ {
+		currentDate := currentStart.AddDate(0, 0, index).Format("2006-01-02")
+		previousDate := previousStart.AddDate(0, 0, index).Format("2006-01-02")
+		currentCount := currentCounts[currentDate]
+		previousCount := previousCounts[previousDate]
+		total += currentCount
+		previousTotal += previousCount
+		if currentCount > 0 {
+			byDay = append(byDay, DailyCount{Date: currentDate, Count: currentCount})
+		}
+		collectionState := collection.dayState[currentDate]
+		if collectionState == "" {
+			collectionState = "normal"
+		}
+		compareByDay = append(compareByDay, ReportDay{
+			Date:              currentDate,
+			Count:             currentCount,
+			PreviousDate:      previousDate,
+			PreviousCount:     previousCount,
+			CollectionState:   collectionState,
+			CollectionBatches: collection.dayBatches[currentDate],
+		})
+	}
+	var changePercent *float64
+	if previousTotal > 0 {
+		value := float64(total-previousTotal) / float64(previousTotal) * 100
+		changePercent = &value
+	}
+	return Report{
+		Days:          days,
+		Total:         total,
+		PreviousTotal: previousTotal,
+		ChangePercent: changePercent,
+		ByDay:         byDay,
+		CompareByDay:  compareByDay,
+		ByAccount:     byAccount,
+		Collection:    collection.summary,
+		DataState:     collection.summary.State,
+		GeneratedAt:   now,
+	}, nil
+}
+
+func (s *Service) reportDailyCounts(
+	ctx context.Context,
+	start time.Time,
+	end time.Time,
+) (map[string]int, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT substr(sent_at, 1, 10) AS day, COUNT(1)
 FROM indexed_messages
-WHERE sent_at >= ? AND deleted_at = ''
+WHERE sent_at >= ? AND sent_at < ? AND deleted_at = ''
 GROUP BY day
-ORDER BY day`, since.Format(time.RFC3339Nano))
+ORDER BY day`, start.Format(time.RFC3339Nano), end.Format(time.RFC3339Nano))
 	if err != nil {
-		return Report{}, fmt.Errorf("build daily message report: %w", err)
+		return nil, fmt.Errorf("build daily message report: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	byDay := make([]DailyCount, 0, days)
-	total := 0
+	counts := make(map[string]int)
 	for rows.Next() {
-		var item DailyCount
-		if err := rows.Scan(&item.Date, &item.Count); err != nil {
-			return Report{}, fmt.Errorf("scan daily message report: %w", err)
+		var (
+			day   string
+			count int
+		)
+		if err := rows.Scan(&day, &count); err != nil {
+			return nil, fmt.Errorf("scan daily message report: %w", err)
 		}
-		byDay = append(byDay, item)
-		total += item.Count
+		counts[day] = count
 	}
 	if err := rows.Err(); err != nil {
-		return Report{}, fmt.Errorf("iterate daily message report: %w", err)
+		return nil, fmt.Errorf("iterate daily message report: %w", err)
 	}
-	accountRows, err := s.db.QueryContext(ctx, `
+	return counts, nil
+}
+
+func (s *Service) reportAccountCounts(
+	ctx context.Context,
+	start time.Time,
+	end time.Time,
+) ([]AccountCount, error) {
+	rows, err := s.db.QueryContext(ctx, `
 SELECT account_id, COUNT(1)
 FROM indexed_messages
-WHERE sent_at >= ? AND deleted_at = ''
+WHERE sent_at >= ? AND sent_at < ? AND deleted_at = ''
 GROUP BY account_id
-ORDER BY COUNT(1) DESC`, since.Format(time.RFC3339Nano))
+ORDER BY COUNT(1) DESC`, start.Format(time.RFC3339Nano), end.Format(time.RFC3339Nano))
 	if err != nil {
-		return Report{}, fmt.Errorf("build account message report: %w", err)
+		return nil, fmt.Errorf("build account message report: %w", err)
 	}
-	defer func() { _ = accountRows.Close() }()
-	byAccount := make([]AccountCount, 0)
-	for accountRows.Next() {
+	defer func() { _ = rows.Close() }()
+	items := make([]AccountCount, 0)
+	for rows.Next() {
 		var item AccountCount
-		if err := accountRows.Scan(&item.AccountID, &item.Count); err != nil {
-			return Report{}, fmt.Errorf("scan account message report: %w", err)
+		if err := rows.Scan(&item.AccountID, &item.Count); err != nil {
+			return nil, fmt.Errorf("scan account message report: %w", err)
 		}
-		byAccount = append(byAccount, item)
+		items = append(items, item)
 	}
-	if err := accountRows.Err(); err != nil {
-		return Report{}, fmt.Errorf("iterate account message report: %w", err)
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate account message report: %w", err)
 	}
-	return Report{
-		Days:        days,
-		Total:       total,
-		ByDay:       byDay,
-		ByAccount:   byAccount,
-		GeneratedAt: s.now().UTC(),
-	}, nil
+	return items, nil
+}
+
+type reportCollectionResult struct {
+	summary    ReportCollection
+	dayState   map[string]string
+	dayBatches map[string]int
+}
+
+func (s *Service) reportCollection(
+	ctx context.Context,
+	start time.Time,
+	end time.Time,
+	days int,
+) (reportCollectionResult, error) {
+	result := reportCollectionResult{
+		summary: ReportCollection{
+			State:               "normal",
+			CurrentPeriodStart:  start,
+			CurrentPeriodEnd:    end,
+			PreviousPeriodStart: start.AddDate(0, 0, -days),
+			PreviousPeriodEnd:   start,
+		},
+		dayState:   make(map[string]string),
+		dayBatches: make(map[string]int),
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT substr(started_at, 1, 10) AS day, status, COUNT(1)
+FROM ingestion_batches
+WHERE started_at >= ? AND started_at < ?
+GROUP BY day, status
+ORDER BY day, status`, start.Format(time.RFC3339Nano), end.Format(time.RFC3339Nano))
+	if err != nil {
+		return result, fmt.Errorf("build report collection summary: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			day    string
+			status string
+			count  int
+		)
+		if err := rows.Scan(&day, &status, &count); err != nil {
+			return result, fmt.Errorf("scan report collection summary: %w", err)
+		}
+		result.dayBatches[day] += count
+		result.summary.BatchCount += count
+		switch status {
+		case "completed":
+			result.summary.CompletedBatches += count
+		case "partial":
+			result.summary.PartialBatches += count
+			if result.dayState[day] != "failed" && result.dayState[day] != "gap" {
+				result.dayState[day] = "partial"
+			}
+		case "failed":
+			result.summary.FailedBatches += count
+			result.dayState[day] = "failed"
+		case "failure_window":
+			result.summary.FailureWindows += count
+			result.dayState[day] = "gap"
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return result, fmt.Errorf("iterate report collection summary: %w", err)
+	}
+
+	if err := s.db.QueryRowContext(ctx, `
+SELECT COUNT(DISTINCT account_id || ':' || peer_type || ':' || peer_id)
+FROM ingestion_batches
+WHERE started_at >= ? AND started_at < ?
+	AND status IN ('partial', 'failed', 'failure_window')`,
+		start.Format(time.RFC3339Nano),
+		end.Format(time.RFC3339Nano),
+	).Scan(&result.summary.AffectedTargets); err != nil {
+		return result, fmt.Errorf("scan affected report collection targets: %w", err)
+	}
+
+	var lastIncomplete string
+	if err := s.db.QueryRowContext(ctx, `
+SELECT COALESCE(MAX(started_at), '')
+FROM ingestion_batches
+WHERE started_at >= ? AND started_at < ?
+	AND status IN ('partial', 'failed', 'failure_window')`,
+		start.Format(time.RFC3339Nano),
+		end.Format(time.RFC3339Nano),
+	).Scan(&lastIncomplete); err != nil {
+		return result, fmt.Errorf("read last incomplete report collection batch: %w", err)
+	}
+	if lastIncomplete != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, lastIncomplete)
+		if err != nil {
+			return result, fmt.Errorf("parse last incomplete report collection batch: %w", err)
+		}
+		result.summary.LastIncompleteAt = &parsed
+	}
+
+	switch {
+	case result.summary.FailedBatches > 0:
+		result.summary.State = "failed"
+	case result.summary.FailureWindows > 0:
+		result.summary.State = "gap"
+	case result.summary.PartialBatches > 0:
+		result.summary.State = "partial"
+	default:
+		result.summary.State = "normal"
+	}
+	result.summary.HasCollectionGap =
+		result.summary.PartialBatches > 0 ||
+			result.summary.FailedBatches > 0 ||
+			result.summary.FailureWindows > 0
+	return result, nil
 }
 
 func (s *Service) Dashboard(ctx context.Context, telegramReady bool) (Dashboard, error) {

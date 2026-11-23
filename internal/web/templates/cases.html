@@ -1,0 +1,284 @@
+{{define "cases.html"}}
+<section class="account-toolbar" aria-label="调查空间操作">
+  <div class="account-toolbar-summary">
+    <span><strong data-case-total>—</strong> 个案件</span>
+    <span><strong data-case-open-count>—</strong> 个进行中</span>
+    <label class="inline-filter">
+      <span>状态</span>
+      <select data-case-filter>
+        <option value="">全部状态</option>
+        <option value="open">进行中</option>
+        <option value="closed">已关闭</option>
+        <option value="archived">已归档</option>
+      </select>
+    </label>
+  </div>
+  <div class="heading-actions">
+    <button class="button button-secondary" type="button" data-case-refresh>
+      <span class="icon icon-refresh-cw" aria-hidden="true"></span>
+      刷新
+    </button>
+    <button class="button button-primary" type="button" data-case-create data-case-write>
+      <span class="icon icon-clipboard-list" aria-hidden="true"></span>
+      新建案件
+    </button>
+  </div>
+</section>
+
+<p class="form-notice" data-case-permission hidden>当前角色可查看案件和证据引用，但不能创建、编辑或处置案件。</p>
+<p class="form-notice form-notice-error" data-case-error hidden></p>
+
+<div class="case-workspace">
+  <section class="card case-list-card" aria-label="案件列表">
+    <div class="card-header">
+      <div>
+        <h2>案件</h2>
+        <span class="muted" data-case-summary>正在读取案件...</span>
+      </div>
+    </div>
+    <div class="case-list" data-case-list></div>
+    <div class="empty-state compact" data-case-empty hidden>
+      <span class="empty-icon"><span class="icon icon-clipboard-list" aria-hidden="true"></span></span>
+      <h2>还没有调查案件</h2>
+      <p>创建案件后，可把账号证据、采集批次和告警组织到同一条调查时间线中。</p>
+      <button class="button button-primary" type="button" data-case-create data-case-write>创建第一个案件</button>
+    </div>
+  </section>
+
+  <section class="card case-detail-card" aria-label="案件详情" data-case-detail>
+    <div class="empty-state compact" data-case-detail-empty>
+      <span class="empty-icon"><span class="icon icon-clipboard-list" aria-hidden="true"></span></span>
+      <h2>选择案件查看详情</h2>
+      <p>左侧选择案件后，可查看概览、证据引用和追加式时间线。</p>
+    </div>
+    <div class="case-detail-body" data-case-detail-body hidden>
+      <header class="case-detail-header">
+        <div>
+          <p class="eyebrow">调查案件</p>
+          <h2 data-case-title>未命名案件</h2>
+          <p class="muted" data-case-meta></p>
+        </div>
+        <span class="badge badge-neutral" data-case-status>进行中</span>
+      </header>
+
+      <div class="case-detail-tabs" role="tablist" aria-label="案件详情视图">
+        <button class="case-tab active" type="button" role="tab" aria-selected="true"
+          data-case-tab="overview">概览</button>
+        <button class="case-tab" type="button" role="tab" aria-selected="false"
+          data-case-tab="references">证据引用</button>
+        <button class="case-tab" type="button" role="tab" aria-selected="false"
+          data-case-tab="timeline">时间线</button>
+      </div>
+
+      <section class="case-panel" data-case-panel="overview">
+        <div class="case-summary-block">
+          <div class="case-summary-copy">
+            <h3>案件摘要</h3>
+            <p data-case-overview-summary>尚未填写摘要。</p>
+          </div>
+          <button class="button button-secondary button-compact" type="button"
+            data-case-edit data-case-write>编辑概览</button>
+        </div>
+        <dl class="case-facts">
+          <div><dt>负责人</dt><dd data-case-owner>未指定</dd></div>
+          <div><dt>创建人</dt><dd data-case-created-by>—</dd></div>
+          <div><dt>创建时间</dt><dd data-case-created-at>—</dd></div>
+          <div><dt>最近更新</dt><dd data-case-updated-at>—</dd></div>
+          <div><dt>证据引用</dt><dd data-case-reference-count>0</dd></div>
+          <div><dt>时间线事件</dt><dd data-case-event-count>0</dd></div>
+        </dl>
+      </section>
+
+      <section class="case-panel" data-case-panel="references" hidden>
+        <div class="case-section-heading">
+          <div>
+            <h3>证据来源</h3>
+            <p>引用只保存来源标识，消息正文和媒体仍由追加式证据链持有。</p>
+          </div>
+          <button class="button button-secondary button-compact" type="button"
+            data-case-reference-open data-case-write>添加引用</button>
+        </div>
+        <div class="case-reference-list" data-case-reference-list></div>
+        <div class="empty-state compact" data-case-reference-empty hidden>
+          <h3>还没有证据引用</h3>
+          <p>添加证据事件、采集批次或告警，形成可追溯的案件来源链。</p>
+        </div>
+      </section>
+
+      <section class="case-panel" data-case-panel="timeline" hidden>
+        <div class="case-section-heading">
+          <div>
+            <h3>调查时间线</h3>
+            <p>备注和结论以追加事件保存，不覆盖已有判断。</p>
+          </div>
+          <button class="button button-secondary button-compact" type="button"
+            data-case-event-open data-case-write>添加记录</button>
+        </div>
+        <ol class="case-timeline" data-case-timeline></ol>
+        <div class="empty-state compact" data-case-timeline-empty hidden>
+          <h3>还没有调查记录</h3>
+          <p>添加人工备注或结论后，会按时间顺序追加到这里。</p>
+        </div>
+      </section>
+    </div>
+  </section>
+</div>
+
+<dialog class="account-dialog business-dialog case-create-dialog" id="case-create-dialog"
+  aria-labelledby="case-create-title">
+  <form class="dialog-card" data-case-create-form>
+    <header class="dialog-header">
+      <div>
+        <p class="eyebrow">调查空间</p>
+        <h2 id="case-create-title">新建案件</h2>
+      </div>
+      <button class="tool-button" type="button" data-case-dialog-close aria-label="关闭新建案件">
+        <span class="icon icon-x" aria-hidden="true"></span>
+      </button>
+    </header>
+    <label class="field">
+      <span>案件标题</span>
+      <input name="title" type="text" maxlength="160" required autocomplete="off">
+    </label>
+    <label class="field">
+      <span>负责人</span>
+      <input name="owner" type="text" maxlength="120" autocomplete="off" placeholder="留空表示暂未分派">
+    </label>
+    <label class="field">
+      <span>案件摘要</span>
+      <textarea name="summary" rows="5" maxlength="4000"
+        placeholder="记录调查目标、范围与当前假设，不粘贴不必要的敏感内容"></textarea>
+    </label>
+    <p class="form-notice" data-case-create-notice hidden></p>
+    <div class="dialog-actions">
+      <button class="button button-secondary" type="button" data-case-dialog-close>取消</button>
+      <button class="button button-primary" type="submit">创建案件</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="account-dialog business-dialog" id="case-edit-dialog"
+  aria-labelledby="case-edit-title">
+  <form class="dialog-card" data-case-edit-form>
+    <header class="dialog-header">
+      <div>
+        <p class="eyebrow">案件概览</p>
+        <h2 id="case-edit-title">编辑案件</h2>
+      </div>
+      <button class="tool-button" type="button" data-case-dialog-close aria-label="关闭编辑案件">
+        <span class="icon icon-x" aria-hidden="true"></span>
+      </button>
+    </header>
+    <input name="expected_version" type="hidden">
+    <label class="field">
+      <span>案件标题</span>
+      <input name="title" type="text" maxlength="160" required autocomplete="off">
+    </label>
+    <label class="field">
+      <span>负责人</span>
+      <input name="owner" type="text" maxlength="120" autocomplete="off">
+    </label>
+    <label class="field">
+      <span>案件状态</span>
+      <select name="status">
+        <option value="open">进行中</option>
+        <option value="closed">已关闭</option>
+        <option value="archived">已归档</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>案件摘要</span>
+      <textarea name="summary" rows="5" maxlength="4000"></textarea>
+    </label>
+    <label class="field">
+      <span>本次修改说明</span>
+      <textarea name="note" rows="2" maxlength="1000"
+        placeholder="可选，写入案件时间线"></textarea>
+    </label>
+    <p class="form-notice" data-case-edit-notice hidden></p>
+    <div class="dialog-actions">
+      <button class="button button-secondary" type="button" data-case-dialog-close>取消</button>
+      <button class="button button-primary" type="submit">保存修改</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="account-dialog business-dialog" id="case-event-dialog"
+  aria-labelledby="case-event-title">
+  <form class="dialog-card" data-case-event-form>
+    <header class="dialog-header">
+      <div>
+        <p class="eyebrow">追加记录</p>
+        <h2 id="case-event-title">添加调查记录</h2>
+      </div>
+      <button class="tool-button" type="button" data-case-dialog-close aria-label="关闭添加记录">
+        <span class="icon icon-x" aria-hidden="true"></span>
+      </button>
+    </header>
+    <label class="field">
+      <span>记录类型</span>
+      <select name="action">
+        <option value="noted">调查备注</option>
+        <option value="conclusion">人工结论</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>记录内容</span>
+      <textarea name="note" rows="6" maxlength="4000" required
+        placeholder="记录核查过程、判断依据或人工结论"></textarea>
+    </label>
+    <p class="form-notice" data-case-event-notice hidden></p>
+    <div class="dialog-actions">
+      <button class="button button-secondary" type="button" data-case-dialog-close>取消</button>
+      <button class="button button-primary" type="submit">追加记录</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="account-dialog business-dialog" id="case-reference-dialog"
+  aria-labelledby="case-reference-title">
+  <form class="dialog-card" data-case-reference-form>
+    <header class="dialog-header">
+      <div>
+        <p class="eyebrow">证据来源</p>
+        <h2 id="case-reference-title">添加案件引用</h2>
+      </div>
+      <button class="tool-button" type="button" data-case-dialog-close aria-label="关闭添加引用">
+        <span class="icon icon-x" aria-hidden="true"></span>
+      </button>
+    </header>
+    <label class="field">
+      <span>来源类型</span>
+      <select name="kind" data-case-reference-kind>
+        <option value="evidence">证据事件</option>
+        <option value="batch">采集批次</option>
+        <option value="alert">监控告警</option>
+      </select>
+    </label>
+    <label class="field" data-case-reference-field="evidence">
+      <span>证据事件 ID</span>
+      <input name="evidence_event_id" type="text" maxlength="160" autocomplete="off">
+    </label>
+    <label class="field" data-case-reference-field="batch" hidden>
+      <span>采集批次 ID</span>
+      <input name="batch_id" type="text" maxlength="160" autocomplete="off">
+    </label>
+    <label class="field" data-case-reference-field="alert" hidden>
+      <span>告警 ID</span>
+      <input name="alert_id" type="text" inputmode="numeric" autocomplete="off">
+    </label>
+    <label class="field">
+      <span>引用说明</span>
+      <input name="label" type="text" maxlength="200" autocomplete="off"
+        placeholder="可选，说明该来源与案件判断的关系">
+    </label>
+    <p class="form-notice" data-case-reference-notice hidden></p>
+    <div class="dialog-actions">
+      <button class="button button-secondary" type="button" data-case-dialog-close>取消</button>
+      <button class="button button-primary" type="submit">添加引用</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="account-toast" data-business-toast role="status" aria-live="polite" hidden></div>
+{{end}}

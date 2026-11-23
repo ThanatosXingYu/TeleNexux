@@ -128,6 +128,11 @@ func TestBusinessPagesExposeRealDataControls(t *testing.T) {
 		"/reports": {
 			"data-report-chart",
 			"data-report-table-body",
+			"data-report-change",
+			"data-report-integrity-state",
+			"data-report-batch-count",
+			"data-report-affected-targets",
+			"每日消息量周期对比",
 			"data-evidence-manifest-generate",
 			"data-evidence-manifest-sha",
 		},
@@ -339,6 +344,10 @@ func TestSystemPageRendersEditableSettings(t *testing.T) {
 		`data-settings-panel="page"`,
 		`data-settings-tab="display">内容显示</button>`,
 		`data-settings-panel="display"`,
+		`data-settings-tab="access">角色与权限</button>`,
+		`data-settings-panel="access"`,
+		`data-access-roles`,
+		`data-access-audit-body`,
 		`data-page-setting="footer"`,
 		`data-settings-actions >`,
 	} {

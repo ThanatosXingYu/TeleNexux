@@ -117,6 +117,130 @@ func TestMessagesCreateDeduplicatedAlertsAndRemainSearchable(t *testing.T) {
 	if report.Total != 1 || len(report.ByDay) != 1 || len(report.ByAccount) != 1 {
 		t.Fatalf("BuildReport() = %+v", report)
 	}
+	if len(report.CompareByDay) != 7 ||
+		report.CompareByDay[6].Date != "2026-11-20" ||
+		report.CompareByDay[6].Count != 1 ||
+		report.DataState == "" {
+		t.Fatalf("BuildReport() comparison = %+v", report)
+	}
+}
+
+func TestBuildReportComparesPeriodsAndMarksIncompleteCollection(t *testing.T) {
+	ctx := context.Background()
+	service := newTestService(t)
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+
+	if _, err := service.IngestBatch(ctx, IngestBatchInput{
+		BatchID:         "report-previous",
+		Source:          "test",
+		AccountID:       7,
+		PeerType:        "user",
+		PeerID:          42,
+		PeerTitle:       "Operations",
+		CheckpointAfter: 101,
+		Complete:        true,
+		Messages: []MessageRecord{{
+			AccountID: 7,
+			PeerType:  "user",
+			PeerID:    42,
+			PeerTitle: "Operations",
+			MessageID: 101,
+			Sender:    "Alice",
+			Text:      "previous period",
+			SentAt:    now.AddDate(0, 0, -7),
+		}},
+	}); err != nil {
+		t.Fatalf("IngestBatch(previous) error = %v", err)
+	}
+	if _, err := service.IngestBatch(ctx, IngestBatchInput{
+		BatchID:         "report-current",
+		Source:          "test",
+		AccountID:       7,
+		PeerType:        "user",
+		PeerID:          42,
+		PeerTitle:       "Operations",
+		CheckpointAfter: 102,
+		Complete:        true,
+		Messages: []MessageRecord{{
+			AccountID: 7,
+			PeerType:  "user",
+			PeerID:    42,
+			PeerTitle: "Operations",
+			MessageID: 102,
+			Sender:    "Alice",
+			Text:      "current period one",
+			SentAt:    now,
+		}},
+	}); err != nil {
+		t.Fatalf("IngestBatch(current) error = %v", err)
+	}
+	if _, err := service.IngestBatch(ctx, IngestBatchInput{
+		BatchID:         "report-current-two",
+		Source:          "test",
+		AccountID:       7,
+		PeerType:        "user",
+		PeerID:          42,
+		PeerTitle:       "Operations",
+		CheckpointAfter: 103,
+		Complete:        true,
+		Messages: []MessageRecord{{
+			AccountID: 7,
+			PeerType:  "user",
+			PeerID:    42,
+			PeerTitle: "Operations",
+			MessageID: 103,
+			Sender:    "Alice",
+			Text:      "current period two",
+			SentAt:    now,
+		}},
+	}); err != nil {
+		t.Fatalf("IngestBatch(current two) error = %v", err)
+	}
+	if _, err := service.IngestBatch(ctx, IngestBatchInput{
+		BatchID:   "report-partial",
+		Source:    "test",
+		AccountID: 7,
+		PeerType:  "user",
+		PeerID:    42,
+		PeerTitle: "Operations",
+		Complete:  false,
+		Messages: []MessageRecord{{
+			AccountID: 7,
+			PeerType:  "user",
+			PeerID:    42,
+			PeerTitle: "Operations",
+			MessageID: 104,
+			Sender:    "Alice",
+			Text:      "incomplete collection",
+			SentAt:    now,
+		}},
+	}); err != nil {
+		t.Fatalf("IngestBatch(partial) error = %v", err)
+	}
+
+	report, err := service.BuildReport(ctx, 7)
+	if err != nil {
+		t.Fatalf("BuildReport() error = %v", err)
+	}
+	if report.Total != 3 || report.PreviousTotal != 1 ||
+		report.ChangePercent == nil || *report.ChangePercent != 200 ||
+		len(report.CompareByDay) != 7 ||
+		report.CompareByDay[6].Count != 3 ||
+		report.CompareByDay[6].PreviousCount != 1 ||
+		report.CompareByDay[6].CollectionState != "partial" ||
+		report.CompareByDay[6].CollectionBatches != 4 {
+		t.Fatalf("BuildReport() comparison = %+v", report)
+	}
+	if report.Collection.State != "partial" ||
+		!report.Collection.HasCollectionGap ||
+		report.Collection.BatchCount != 4 ||
+		report.Collection.CompletedBatches != 3 ||
+		report.Collection.PartialBatches != 1 ||
+		report.Collection.AffectedTargets != 1 ||
+		report.DataState != "partial" {
+		t.Fatalf("BuildReport() collection = %+v", report.Collection)
+	}
 }
 
 func TestMessageSearchUsesFullTextIndexAndKeepsShortQueryFallback(t *testing.T) {

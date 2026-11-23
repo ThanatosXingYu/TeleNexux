@@ -242,6 +242,62 @@
     container.append(chart);
   };
 
+  const renderReportComparison = (container, items, emptyMessage) => {
+    if (!container) {
+      return;
+    }
+    const values = Array.isArray(items) ? items : [];
+    container.replaceChildren();
+    if (values.length === 0) {
+      container.append(createEmptyCopy(emptyMessage));
+      return;
+    }
+    const maxCount = Math.max(
+      1,
+      ...values.flatMap((item) => [
+        Number(item.count) || 0,
+        Number(item.previous_count) || 0,
+      ]),
+    );
+    const chart = element("div", "business-chart-bars report-comparison-chart");
+    values.forEach((item) => {
+      const currentCount = Number(item.count) || 0;
+      const previousCount = Number(item.previous_count) || 0;
+      const column = element(
+        "div",
+        `business-chart-column${item.collection_state && item.collection_state !== "normal" ? " is-incomplete" : ""}`,
+      );
+      column.title = `${formatDay(item.date)}：当前 ${currentCount} 条，上一周期 ${previousCount} 条${
+        item.collection_state === "failed" ? "，采集失败"
+          : item.collection_state === "gap" ? "，存在采集缺口"
+            : item.collection_state === "partial" ? "，部分批次未完成"
+              : ""
+      }`;
+      const pair = element("div", "report-chart-pair");
+      for (const [className, count] of [
+        ["current", currentCount],
+        ["previous", previousCount],
+      ]) {
+        const track = element("div", "business-chart-track report-chart-track");
+        const bar = element("span", `business-chart-bar ${className}`);
+        bar.style.height = `${Math.max(count > 0 ? 8 : 2, Math.round(count / maxCount * 100))}%`;
+        track.append(bar);
+        pair.append(track);
+      }
+      const valuesCopy = element("span", "report-chart-values");
+      valuesCopy.append(
+        element("strong", "report-chart-current", String(currentCount)),
+        element("span", "report-chart-previous", String(previousCount)),
+      );
+      column.append(valuesCopy, pair, element("small", "", formatDay(item.date)));
+      if (item.collection_state && item.collection_state !== "normal") {
+        column.append(element("span", "report-chart-gap", "采集缺口"));
+      }
+      chart.append(column);
+    });
+    container.append(chart);
+  };
+
   const renderCompactAccount = (account) => {
     const row = document.createElement("a");
     row.className = "business-compact-row";
@@ -295,6 +351,7 @@
     notification_delivery: "通知投递",
     account_group: "账号分组",
     legal_hold: "法律保留",
+    case: "调查案件",
     telegram_login: "Telegram 登录",
     api: "其他接口",
   })[type] || type || "接口";
@@ -306,6 +363,10 @@
     if (value.includes("/auth/logout")) return "退出登录";
     if (value.includes("/audit/events")) return "读取操作审计";
     if (value.includes("/monitor/notifications/") && value.includes("/retry")) return "重新投递通知";
+    if (value.includes("/cases/") && value.includes("/references")) return method === "DELETE" ? "移除案件引用" : "添加案件引用";
+    if (value.includes("/cases/") && value.includes("/events")) return "追加案件记录";
+    if (value.includes("/cases/") && method === "PATCH") return "更新调查案件";
+    if (value.includes("/cases")) return method === "POST" ? "创建调查案件" : "读取调查案件";
     if (value.includes("/monitor/alerts/") && value.includes("/resolve")) return "解决告警";
     if (value.includes("/monitor/alerts/")) return "更新告警";
     if (value.includes("/monitor/rules/") && method === "DELETE") return "删除监控规则";
@@ -3062,13 +3123,30 @@
 
     const load = async () => {
       showNotice(error);
+      chart.setAttribute("aria-busy", "true");
       try {
         const report = await api(`/api/v1/reports?days=${encodeURIComponent(days?.value || "7")}`);
-        const byDay = Array.isArray(report?.by_day) ? report.by_day : [];
+        const compareByDay = Array.isArray(report?.compare_by_day)
+          ? report.compare_by_day
+          : (Array.isArray(report?.by_day) ? report.by_day : []);
         const byAccount = Array.isArray(report?.by_account) ? report.by_account : [];
         setText("[data-report-total]", Number(report?.total) || 0);
         setText("[data-report-generated]", `生成于 ${formatDate(report?.generated_at)}`);
-        renderChart(chart, byDay, "所选时间范围内还没有索引消息。");
+        const previousTotal = Number(report?.previous_total) || 0;
+        const currentTotal = Number(report?.total) || 0;
+        const change = report?.change_percent;
+        setText(
+          "[data-report-change]",
+          change === null || change === undefined
+            ? `上一周期 ${previousTotal} 条，暂无可比基数`
+            : `${change >= 0 ? "较上一周期增加" : "较上一周期减少"} ${Math.abs(Number(change)).toFixed(1)}%（上一周期 ${previousTotal} 条）`,
+        );
+        renderCollectionIntegrity(report?.collection, report?.data_state);
+        renderReportComparison(
+          chart,
+          compareByDay,
+          "所选时间范围内还没有索引消息。",
+        );
         const accountMap = accountMapFrom(accounts);
         const accountList = document.querySelector("[data-report-accounts]");
         if (accountList) {
@@ -3088,16 +3166,24 @@
             })
             : [createEmptyCopy("暂无账号消息统计。")]));
         }
-        tableBody?.replaceChildren(...byDay.map((item) => {
+        tableBody?.replaceChildren(...compareByDay.map((item) => {
           const row = document.createElement("tr");
           appendCell(row, formatDay(item.date));
-          appendCell(row, item.count);
+          appendCell(row, Number(item.count) || 0);
+          appendCell(row, formatDay(item.previous_date));
+          appendCell(row, Number(item.previous_count) || 0);
+          appendCell(
+            row,
+            collectionStateBadge(item.collection_state, Number(item.collection_batches) || 0),
+          );
           return row;
         }));
-        tableWrap?.toggleAttribute("hidden", byDay.length === 0);
-        empty?.toggleAttribute("hidden", byDay.length > 0);
+        tableWrap?.toggleAttribute("hidden", compareByDay.length === 0);
+        empty?.toggleAttribute("hidden", compareByDay.length > 0 || currentTotal > 0);
       } catch (requestError) {
         showNotice(error, requestError.message, true);
+      } finally {
+        chart.removeAttribute("aria-busy");
       }
     };
 
@@ -3189,6 +3275,673 @@
       .catch((requestError) => showNotice(error, requestError.message, true));
   };
 
+  const collectionStateBadge = (state, batches) => {
+    const labels = {
+      normal: "采集正常",
+      partial: "部分完成",
+      failed: "采集失败",
+      gap: "存在缺口",
+    };
+    const tone = {
+      normal: "badge-green",
+      partial: "badge-orange",
+      failed: "badge-red",
+      gap: "badge-red",
+    }[state] || "badge-neutral";
+    return element(
+      "span",
+      `badge ${tone}`,
+      `${labels[state] || "未知"}${batches ? ` · ${batches} 批` : ""}`,
+    );
+  };
+
+  const renderCollectionIntegrity = (collection, dataState) => {
+    const state = collection?.state || dataState || "normal";
+    const stateLabels = {
+      normal: "可信",
+      partial: "部分不完整",
+      failed: "存在失败",
+      gap: "存在缺口",
+    };
+    const badge = document.querySelector("[data-report-integrity-state]");
+    if (badge) {
+      badge.className = state === "normal"
+        ? "badge badge-green"
+        : state === "partial"
+          ? "badge badge-orange"
+          : "badge badge-red";
+      badge.textContent = stateLabels[state] || "未知";
+    }
+    setText("[data-report-integrity-title]", state === "normal"
+      ? "本周期采集完整"
+      : "本周期存在采集不完整");
+    setText("[data-report-integrity-copy]", state === "normal"
+      ? "当前趋势基于完整采集批次，可用于观察消息量变化。"
+      : `当前趋势可能受采集失败或缺口影响。仍有部分数据可查看，但不应直接解释为业务量变化。${state === "gap" ? "请优先检查失败窗口与重试状态。" : "请检查对应批次并完成补采。"}`);
+    setText("[data-report-batch-count]", Number(collection?.batch_count) || 0);
+    setText("[data-report-completed-batches]", Number(collection?.completed_batches) || 0);
+    setText(
+      "[data-report-incomplete-batches]",
+      `${Number(collection?.partial_batches) || 0} / ${Number(collection?.failed_batches) || 0}`,
+    );
+    setText("[data-report-affected-targets]", Number(collection?.affected_targets) || 0);
+    setText(
+      "[data-report-last-incomplete]",
+      collection?.last_incomplete_at ? formatDate(collection.last_incomplete_at) : "无",
+    );
+  };
+
+  const initCases = () => {
+    const list = document.querySelector("[data-case-list]");
+    if (!list) {
+      return;
+    }
+    const empty = document.querySelector("[data-case-empty]");
+    const error = document.querySelector("[data-case-error]");
+    const permissionNote = document.querySelector("[data-case-permission]");
+    const detailEmpty = document.querySelector("[data-case-detail-empty]");
+    const detailBody = document.querySelector("[data-case-detail-body]");
+    const filter = document.querySelector("[data-case-filter]");
+    const createDialog = document.getElementById("case-create-dialog");
+    const editDialog = document.getElementById("case-edit-dialog");
+    const eventDialog = document.getElementById("case-event-dialog");
+    const referenceDialog = document.getElementById("case-reference-dialog");
+    const createForm = document.querySelector("[data-case-create-form]");
+    const editForm = document.querySelector("[data-case-edit-form]");
+    const eventForm = document.querySelector("[data-case-event-form]");
+    const referenceForm = document.querySelector("[data-case-reference-form]");
+    const createNotice = document.querySelector("[data-case-create-notice]");
+    const editNotice = document.querySelector("[data-case-edit-notice]");
+    const eventNotice = document.querySelector("[data-case-event-notice]");
+    const referenceNotice = document.querySelector("[data-case-reference-notice]");
+    const referenceKind = document.querySelector("[data-case-reference-kind]");
+    const statusLabels = {
+      open: "进行中",
+      closed: "已关闭",
+      archived: "已归档",
+    };
+    const eventLabels = {
+      created: "创建案件",
+      updated: "编辑概览",
+      status_changed: "变更状态",
+      noted: "调查备注",
+      conclusion: "人工结论",
+      reference_added: "添加引用",
+      reference_removed: "移除引用",
+    };
+    const kindLabels = {
+      evidence: "证据事件",
+      batch: "采集批次",
+      alert: "监控告警",
+    };
+    let cases = [];
+    let selectedCase = null;
+    let selectedDetail = null;
+    let permissions = new Set();
+    let loading = false;
+    let requestID = 0;
+
+    const closeDialog = (dialog) => {
+      if (dialog?.open) {
+        dialog.close();
+      }
+    };
+    const canWrite = () => permissions.has("case:write");
+    const showPermission = () => {
+      document.querySelectorAll("[data-case-write]").forEach((control) => {
+        control.hidden = !canWrite();
+      });
+      permissionNote?.toggleAttribute("hidden", canWrite());
+    };
+    const loadPermissions = async () => {
+      try {
+        const session = await api("/api/v1/auth/session");
+        permissions = new Set(
+          Array.isArray(session?.permissions)
+            ? session.permissions.filter((item) => typeof item === "string")
+            : [],
+        );
+      } catch {
+        permissions = new Set();
+      }
+      showPermission();
+    };
+    const statusBadgeClass = (status) => ({
+      open: "badge badge-blue",
+      closed: "badge badge-green",
+      archived: "badge badge-neutral",
+    })[status] || "badge badge-neutral";
+    const caseLabel = (item) => item?.title || `案件 #${item?.id || "未知"}`;
+    const versionConflict = (requestError) => requestError?.code === "case_version_conflict";
+    const explainMutationError = (requestError) => {
+      if (versionConflict(requestError)) {
+        return "案件已被其他操作更新，请刷新后重新编辑。";
+      }
+      if (requestError?.code === "case_reference_not_found") {
+        return "指定的证据、批次或告警不存在，请核对来源 ID。";
+      }
+      return requestError?.message || "案件操作失败";
+    };
+    const showMutationError = (notice, requestError) => {
+      showNotice(notice, explainMutationError(requestError), true);
+    };
+
+    const renderCaseRow = (item) => {
+      const button = element("button", "case-list-item");
+      button.type = "button";
+      button.dataset.caseId = String(item.id);
+      button.setAttribute(
+        "aria-current",
+        String(Number(selectedCase?.id) === Number(item.id)),
+      );
+      const icon = element("span", "business-row-icon");
+      icon.append(element("span", "icon icon-clipboard-list"));
+      const copy = element("span", "business-row-copy");
+      copy.append(
+        element("strong", "", caseLabel(item)),
+        element("small", "", `${item.owner || "未指定负责人"} · ${formatDate(item.updated_at)}`),
+        element(
+          "small",
+          "",
+          `${Number(item.reference_count) || 0} 个引用 · ${Number(item.event_count) || 0} 条时间线`,
+        ),
+      );
+      button.append(
+        icon,
+        copy,
+        element("span", statusBadgeClass(item.status), statusLabels[item.status] || "未知"),
+      );
+      button.addEventListener("click", () => openCase(item.id));
+      return button;
+    };
+
+    const renderCaseList = () => {
+      const visible = filter?.value
+        ? cases.filter((item) => item.status === filter.value)
+        : cases;
+      list.replaceChildren(...visible.map(renderCaseRow));
+      list.toggleAttribute("hidden", visible.length === 0);
+      empty?.toggleAttribute("hidden", visible.length > 0);
+      const openCount = cases.filter((item) => item.status === "open").length;
+      setText("[data-case-total]", cases.length);
+      setText("[data-case-open-count]", openCount);
+      setText(
+        "[data-case-summary]",
+        cases.length
+          ? `${openCount} 个进行中，${cases.length - openCount} 个已关闭或归档。`
+          : "当前还没有案件。",
+      );
+    };
+
+    const renderFactObject = (value) => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return "—";
+      }
+      const entries = Object.entries(value)
+        .filter(([, item]) => item !== null && item !== "" && item !== undefined)
+        .slice(0, 4)
+        .map(([key, item]) => `${key}: ${
+          typeof item === "object" ? JSON.stringify(item) : String(item)
+        }`);
+      return entries.length ? entries.join(" · ") : "—";
+    };
+
+    const renderTimeline = (events) => {
+      const timeline = document.querySelector("[data-case-timeline]");
+      const timelineEmpty = document.querySelector("[data-case-timeline-empty]");
+      timeline?.replaceChildren(...events.map((event) => {
+        const item = element("li", "case-timeline-item");
+        item.dataset.action = String(event.action || "");
+        const marker = element("span", "case-timeline-marker");
+        marker.setAttribute("aria-hidden", "true");
+        const copy = element("div", "case-timeline-copy");
+        const heading = element("div", "case-timeline-heading");
+        heading.append(
+          element("strong", "", eventLabels[event.action] || event.action || "案件事件"),
+          element("time", "", formatDate(event.created_at)),
+        );
+        copy.append(
+          heading,
+          element("small", "", `操作人：${event.actor || "未知"}`),
+        );
+        if (event.note) {
+          copy.append(element("p", "", event.note));
+        }
+        if (event.previous_state || event.next_state) {
+          copy.append(element(
+            "small",
+            "",
+            `状态变化：${renderFactObject(event.previous_state)} → ${renderFactObject(event.next_state)}`,
+          ));
+        }
+        item.append(marker, copy);
+        return item;
+      }));
+      timeline?.toggleAttribute("hidden", events.length === 0);
+      timelineEmpty?.toggleAttribute("hidden", events.length > 0);
+    };
+
+    const sourceDescription = (reference) => {
+      const parts = [];
+      if (reference.account_id) {
+        parts.push(`账号 ${reference.account_id}`);
+      }
+      if (reference.peer_type && reference.peer_id) {
+        parts.push(`${peerLabels[reference.peer_type] || reference.peer_type} ${reference.peer_id}`);
+      }
+      if (reference.message_id) {
+        parts.push(`消息 #${reference.message_id}`);
+      }
+      if (reference.batch_id) {
+        parts.push(`批次 ${reference.batch_id}`);
+      }
+      if (reference.alert_id) {
+        parts.push(`告警 #${reference.alert_id}`);
+      }
+      if (reference.evidence_event_id) {
+        parts.push(`证据 ${reference.evidence_event_id}`);
+      }
+      return parts.join(" · ") || "来源元数据未提供";
+    };
+
+    const referenceLink = (reference) => {
+      if (
+        reference.kind === "evidence" &&
+        Number(reference.account_id) > 0 &&
+        Number(reference.peer_id) > 0 &&
+        Number(reference.message_id) > 0
+      ) {
+        const query = new URLSearchParams({
+          chat: `${reference.peer_type}:${reference.peer_id}`,
+          message: String(reference.message_id),
+        });
+        return `/accounts/${encodeURIComponent(reference.account_id)}/web?${query}`;
+      }
+      if (reference.kind === "batch" && reference.batch_id) {
+        return `/monitor?batch=${encodeURIComponent(reference.batch_id)}`;
+      }
+      if (reference.kind === "alert" && Number(reference.alert_id) > 0) {
+        return "/monitor/alerts";
+      }
+      return "";
+    };
+
+    const renderReferences = (references) => {
+      const container = document.querySelector("[data-case-reference-list]");
+      const referencesEmpty = document.querySelector("[data-case-reference-empty]");
+      container?.replaceChildren(...references.map((reference) => {
+        const row = element("article", "case-reference-item");
+        const heading = element("div", "case-reference-heading");
+        const icon = element("span", "business-row-icon");
+        icon.append(element(
+          "span",
+          `icon icon-${reference.kind === "alert" ? "bell-ring" : reference.kind === "batch" ? "activity" : "shield-check"}`,
+        ));
+        const copy = element("span", "business-row-copy");
+        copy.append(
+          element("strong", "", reference.label || kindLabels[reference.kind] || "案件引用"),
+          element("small", "", kindLabels[reference.kind] || reference.kind || "未知来源"),
+          element("small", "", sourceDescription(reference)),
+        );
+        const available = reference.available && reference.data_state === "available";
+        const state = element(
+          "span",
+          available ? "badge badge-green" : "badge badge-orange",
+          available ? "来源可用" : "来源不可用",
+        );
+        heading.append(icon, copy, state);
+        const footer = element("div", "case-reference-footer");
+        footer.append(element("small", "", `添加人：${reference.added_by || "未知"} · ${formatDate(reference.added_at)}`));
+        const link = referenceLink(reference);
+        if (link) {
+          const locate = element("a", "text-button", reference.kind === "evidence" ? "定位原消息" : "查看来源");
+          locate.href = link;
+          footer.append(locate);
+        }
+        if (canWrite() && Number(reference.id) > 0) {
+          const remove = element("button", "text-button case-remove-reference", "移除引用");
+          remove.type = "button";
+          remove.addEventListener("click", async () => {
+            if (!window.confirm(`从案件移除引用“${reference.label || kindLabels[reference.kind] || "来源"}”？证据本身不会被删除。`)) {
+              return;
+            }
+            remove.disabled = true;
+            showNotice(error);
+            try {
+              await api(
+                `/api/v1/cases/${encodeURIComponent(selectedCase.id)}/references/${encodeURIComponent(reference.id)}`,
+                {method: "DELETE"},
+              );
+              showToast("案件引用已移除");
+              await loadCase(selectedCase.id);
+            } catch (requestError) {
+              showNotice(error, explainMutationError(requestError), true);
+            } finally {
+              remove.disabled = false;
+            }
+          });
+          footer.append(remove);
+        }
+        row.append(heading, footer);
+        return row;
+      }));
+      container?.toggleAttribute("hidden", references.length === 0);
+      referencesEmpty?.toggleAttribute("hidden", references.length > 0);
+    };
+
+    const renderDetail = () => {
+      detailEmpty?.toggleAttribute("hidden", Boolean(selectedDetail));
+      detailBody?.toggleAttribute("hidden", !selectedDetail);
+      if (!selectedDetail) {
+        return;
+      }
+      const item = selectedDetail.case || selectedDetail.Case || {};
+      const events = Array.isArray(selectedDetail.events) ? selectedDetail.events : [];
+      const references = Array.isArray(selectedDetail.references) ? selectedDetail.references : [];
+      setText("[data-case-title]", caseLabel(item));
+      setText("[data-case-meta]", `案件 #${item.id || "—"} · 版本 ${item.version || "—"}`);
+      const badge = document.querySelector("[data-case-status]");
+      if (badge) {
+        badge.className = statusBadgeClass(item.status);
+        badge.textContent = statusLabels[item.status] || "未知";
+      }
+      setText("[data-case-overview-summary]", item.summary || "尚未填写摘要。");
+      setText("[data-case-owner]", item.owner || "未指定");
+      setText("[data-case-created-by]", item.created_by || "—");
+      setText("[data-case-created-at]", formatDate(item.created_at));
+      setText("[data-case-updated-at]", formatDate(item.updated_at));
+      setText("[data-case-reference-count]", Number(item.reference_count ?? references.length) || 0);
+      setText("[data-case-event-count]", Number(item.event_count ?? events.length) || 0);
+      renderReferences(references);
+      renderTimeline(events);
+    };
+
+    const setTab = (name) => {
+      document.querySelectorAll("[data-case-tab]").forEach((tab) => {
+        const active = tab.dataset.caseTab === name;
+        tab.classList.toggle("active", active);
+        tab.setAttribute("aria-selected", String(active));
+      });
+      document.querySelectorAll("[data-case-panel]").forEach((panel) => {
+        panel.hidden = panel.dataset.casePanel !== name;
+      });
+    };
+
+    const loadCase = async (caseID) => {
+      try {
+        const detail = await api(`/api/v1/cases/${encodeURIComponent(caseID)}`);
+        if (!selectedCase || Number(selectedCase.id) !== Number(caseID)) {
+          return;
+        }
+        selectedDetail = detail || {};
+        selectedCase = detail?.case || selectedCase;
+        renderDetail();
+        renderCaseList();
+      } catch (requestError) {
+        showNotice(error, `读取案件详情失败：${requestError.message}`, true);
+      }
+    };
+
+    const openCase = async (caseID) => {
+      const found = cases.find((item) => Number(item.id) === Number(caseID));
+      if (!found) {
+        return;
+      }
+      selectedCase = found;
+      selectedDetail = null;
+      setTab("overview");
+      renderCaseList();
+      renderDetail();
+      showNotice(error);
+      await loadCase(caseID);
+    };
+
+    const load = async () => {
+      if (loading) {
+        return;
+      }
+      loading = true;
+      const currentRequest = ++requestID;
+      showNotice(error);
+      try {
+        const payload = await api("/api/v1/cases");
+        if (currentRequest !== requestID) {
+          return;
+        }
+        cases = Array.isArray(payload?.items) ? payload.items : [];
+        if (
+          selectedCase &&
+          !cases.some((item) => Number(item.id) === Number(selectedCase.id))
+        ) {
+          selectedCase = null;
+          selectedDetail = null;
+        }
+        renderCaseList();
+        renderDetail();
+        if (selectedCase) {
+          await loadCase(selectedCase.id);
+        }
+      } catch (requestError) {
+        if (currentRequest === requestID) {
+          showNotice(error, requestError.message, true);
+          list.replaceChildren();
+          list.toggleAttribute("hidden", true);
+          empty?.toggleAttribute("hidden", true);
+          setText("[data-case-summary]", "案件列表暂不可用。");
+        }
+      } finally {
+        loading = false;
+      }
+    };
+
+    const openCreate = () => {
+      createForm?.reset();
+      showNotice(createNotice);
+      createDialog?.showModal();
+      createForm?.elements.namedItem("title")?.focus();
+    };
+    const openEdit = () => {
+      const item = selectedDetail?.case || selectedCase;
+      if (!item || !canWrite()) {
+        return;
+      }
+      editForm?.reset();
+      editForm.elements.namedItem("expected_version").value = String(item.version || "");
+      editForm.elements.namedItem("title").value = item.title || "";
+      editForm.elements.namedItem("owner").value = item.owner || "";
+      editForm.elements.namedItem("status").value = item.status || "open";
+      editForm.elements.namedItem("summary").value = item.summary || "";
+      showNotice(editNotice);
+      editDialog?.showModal();
+    };
+    const openEvent = () => {
+      if (!selectedCase || !canWrite()) {
+        return;
+      }
+      eventForm?.reset();
+      showNotice(eventNotice);
+      eventDialog?.showModal();
+      eventForm?.elements.namedItem("note")?.focus();
+    };
+    const updateReferenceField = () => {
+      const kind = referenceKind?.value || "evidence";
+      document.querySelectorAll("[data-case-reference-field]").forEach((field) => {
+        field.hidden = field.dataset.caseReferenceField !== kind;
+      });
+    };
+    const openReference = () => {
+      if (!selectedCase || !canWrite()) {
+        return;
+      }
+      referenceForm?.reset();
+      updateReferenceField();
+      showNotice(referenceNotice);
+      referenceDialog?.showModal();
+    };
+
+    document.querySelectorAll("[data-case-create]").forEach((button) => {
+      button.addEventListener("click", openCreate);
+    });
+    document.querySelectorAll("[data-case-dialog-close]").forEach((button) => {
+      button.addEventListener("click", () => {
+        closeDialog(button.closest("dialog"));
+      });
+    });
+    document.querySelector("[data-case-edit]")?.addEventListener("click", openEdit);
+    document.querySelector("[data-case-event-open]")?.addEventListener("click", openEvent);
+    document.querySelector("[data-case-reference-open]")?.addEventListener("click", openReference);
+    referenceKind?.addEventListener("change", updateReferenceField);
+    document.querySelector("[data-case-refresh]")?.addEventListener("click", () => load());
+    document.querySelectorAll("[data-case-tab]").forEach((tab) => {
+      tab.addEventListener("click", () => setTab(tab.dataset.caseTab));
+    });
+    filter?.addEventListener("change", renderCaseList);
+
+    createForm?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const submit = createForm.querySelector('button[type="submit"]');
+      const data = new FormData(createForm);
+      submit.disabled = true;
+      showNotice(createNotice);
+      try {
+        const payload = await api("/api/v1/cases", {
+          method: "POST",
+          body: JSON.stringify({
+            title: String(data.get("title") || "").trim(),
+            owner: String(data.get("owner") || "").trim(),
+            summary: String(data.get("summary") || "").trim(),
+          }),
+        });
+        closeDialog(createDialog);
+        showToast("案件已创建");
+        await load();
+        if (payload?.case?.id) {
+          await openCase(payload.case.id);
+        }
+      } catch (requestError) {
+        showMutationError(createNotice, requestError);
+      } finally {
+        submit.disabled = false;
+      }
+    });
+
+    editForm?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const submit = editForm.querySelector('button[type="submit"]');
+      const data = new FormData(editForm);
+      if (!selectedCase) {
+        return;
+      }
+      submit.disabled = true;
+      showNotice(editNotice);
+      try {
+        await api(`/api/v1/cases/${encodeURIComponent(selectedCase.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            expected_version: Number(data.get("expected_version")),
+            title: String(data.get("title") || "").trim(),
+            owner: String(data.get("owner") || "").trim(),
+            summary: String(data.get("summary") || "").trim(),
+            status: String(data.get("status") || ""),
+            note: String(data.get("note") || "").trim(),
+          }),
+        });
+        closeDialog(editDialog);
+        showToast("案件概览已更新");
+        await load();
+      } catch (requestError) {
+        showMutationError(editNotice, requestError);
+      } finally {
+        submit.disabled = false;
+      }
+    });
+
+    eventForm?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const submit = eventForm.querySelector('button[type="submit"]');
+      const data = new FormData(eventForm);
+      if (!selectedCase) {
+        return;
+      }
+      submit.disabled = true;
+      showNotice(eventNotice);
+      try {
+        await api(`/api/v1/cases/${encodeURIComponent(selectedCase.id)}/events`, {
+          method: "POST",
+          body: JSON.stringify({
+            action: String(data.get("action") || "noted"),
+            note: String(data.get("note") || "").trim(),
+          }),
+        });
+        closeDialog(eventDialog);
+        showToast("调查记录已追加");
+        await load();
+        setTab("timeline");
+      } catch (requestError) {
+        showMutationError(eventNotice, requestError);
+      } finally {
+        submit.disabled = false;
+      }
+    });
+
+    referenceForm?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const submit = referenceForm.querySelector('button[type="submit"]');
+      const data = new FormData(referenceForm);
+      if (!selectedCase) {
+        return;
+      }
+      const kind = String(data.get("kind") || "");
+      const payload = {
+        kind,
+        label: String(data.get("label") || "").trim(),
+      };
+      if (kind === "evidence") {
+        payload.evidence_event_id = String(data.get("evidence_event_id") || "").trim();
+      } else if (kind === "batch") {
+        payload.batch_id = String(data.get("batch_id") || "").trim();
+      } else if (kind === "alert") {
+        payload.alert_id = Number(data.get("alert_id"));
+      }
+      if (
+        (kind === "evidence" && !payload.evidence_event_id) ||
+        (kind === "batch" && !payload.batch_id) ||
+        (kind === "alert" && (!Number.isFinite(payload.alert_id) || payload.alert_id <= 0))
+      ) {
+        showNotice(referenceNotice, "请填写所选来源类型的 ID。", true);
+        return;
+      }
+      submit.disabled = true;
+      showNotice(referenceNotice);
+      try {
+        await api(`/api/v1/cases/${encodeURIComponent(selectedCase.id)}/references`, {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        closeDialog(referenceDialog);
+        showToast("案件引用已添加");
+        await load();
+        setTab("references");
+      } catch (requestError) {
+        showMutationError(referenceNotice, requestError);
+      } finally {
+        submit.disabled = false;
+      }
+    });
+
+    [createDialog, editDialog, eventDialog, referenceDialog].forEach((dialog) => {
+      dialog?.addEventListener("click", (event) => {
+        if (event.target === dialog) {
+          dialog.close();
+        }
+      });
+    });
+
+    loadPermissions()
+      .then(load)
+      .catch((requestError) => showNotice(error, requestError.message, true));
+  };
+
   initDashboard();
   initGlobalNotifications();
   initAudit();
@@ -3199,4 +3952,5 @@
   initMessages();
   initCorrelations();
   initReports();
+  initCases();
 })();

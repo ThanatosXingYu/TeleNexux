@@ -8,6 +8,7 @@
     <button id="settings-tab-runtime" class="{{if eq .SettingsTab "runtime"}}active{{end}}" type="button" role="tab" aria-controls="settings-panel-runtime" aria-selected="{{if eq .SettingsTab "runtime"}}true{{else}}false{{end}}" data-settings-tab="runtime">运行参数</button>
     <button id="settings-tab-device" class="{{if eq .SettingsTab "device"}}active{{end}}" type="button" role="tab" aria-controls="settings-panel-device" aria-selected="{{if eq .SettingsTab "device"}}true{{else}}false{{end}}" data-settings-tab="device">设备身份</button>
     <button id="settings-tab-security" class="{{if eq .SettingsTab "security"}}active{{end}}" type="button" role="tab" aria-controls="settings-panel-security" aria-selected="{{if eq .SettingsTab "security"}}true{{else}}false{{end}}" data-settings-tab="security">登录与安全</button>
+    <button id="settings-tab-access" class="{{if eq .SettingsTab "access"}}active{{end}}" type="button" role="tab" aria-controls="settings-panel-access" aria-selected="{{if eq .SettingsTab "access"}}true{{else}}false{{end}}" data-settings-tab="access">角色与权限</button>
     <button id="settings-tab-status" class="{{if eq .SettingsTab "status"}}active{{end}}" type="button" role="tab" aria-controls="settings-panel-status" aria-selected="{{if eq .SettingsTab "status"}}true{{else}}false{{end}}" data-settings-tab="status">服务状态</button>
   </div>
   <span class="badge badge-neutral" data-settings-state>读取中</span>
@@ -191,6 +192,44 @@
       </ul>
     </section>
 
+    <section id="settings-panel-access" class="card settings-card" role="tabpanel" aria-labelledby="settings-tab-access" data-settings-panel="access" {{if ne .SettingsTab "access"}}hidden{{end}}>
+      <div class="card-header">
+        <div>
+          <h2>角色与资源范围</h2>
+          <span class="muted">这里展示服务端实际授予的能力，不替代接口权限校验。</span>
+        </div>
+        <span class="stat-icon stat-blue"><span class="icon icon-shield-check" aria-hidden="true"></span></span>
+      </div>
+      <p class="form-notice" data-access-notice hidden></p>
+      <div class="access-role-grid" data-access-roles>
+        <article class="access-role-card">
+          <strong>正在读取角色权限...</strong>
+        </article>
+      </div>
+      <div class="settings-user-toolbar access-audit-toolbar">
+        <div>
+          <h3>最近敏感操作</h3>
+          <span class="muted" data-access-audit-summary>正在读取审计记录...</span>
+        </div>
+        <button class="button button-secondary" type="button" data-access-audit-refresh>
+          <span class="icon icon-refresh-cw" aria-hidden="true"></span>
+          刷新
+        </button>
+      </div>
+      <div class="table-scroll">
+        <table class="data-table access-audit-table">
+          <thead>
+            <tr><th>时间</th><th>操作人</th><th>角色</th><th>资源</th><th>结果</th></tr>
+          </thead>
+          <tbody data-access-audit-body>
+            <tr><td colspan="5">正在读取最近敏感操作...</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="form-notice form-notice-error" data-access-audit-notice hidden></p>
+      <button class="text-link access-audit-link" type="button" data-access-audit-link hidden>打开完整操作审计</button>
+    </section>
+
     <section id="settings-panel-status" class="card settings-card" role="tabpanel" aria-labelledby="settings-tab-status" data-settings-panel="status" {{if ne .SettingsTab "status"}}hidden{{end}}>
       <div class="card-header">
         <div>
@@ -217,7 +256,7 @@
       </div>
     </section>
 
-    <div class="settings-actions" data-settings-actions {{if or (eq .SettingsTab "page") (eq .SettingsTab "display") (eq .SettingsTab "device") (eq .SettingsTab "security") (eq .SettingsTab "status")}}hidden{{end}}>
+    <div class="settings-actions" data-settings-actions {{if or (eq .SettingsTab "page") (eq .SettingsTab "display") (eq .SettingsTab "device") (eq .SettingsTab "security") (eq .SettingsTab "access") (eq .SettingsTab "status")}}hidden{{end}}>
       <button class="button button-primary" type="submit">
         <span class="icon icon-circle-check" aria-hidden="true"></span>
         保存设置
