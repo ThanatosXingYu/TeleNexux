@@ -713,6 +713,12 @@
       return;
     }
     let loading = false;
+    const itemsFrom = (payload) => {
+      if (Array.isArray(payload)) {
+        return payload;
+      }
+      return Array.isArray(payload?.items) ? payload.items : null;
+    };
 
     const setPosture = (selector, label, tone, copy) => {
       const badge = root.querySelector(selector);
@@ -738,15 +744,16 @@
     };
 
     const renderPosture = (accountHealth, targets, center, searchHealth) => {
-      const hasHealth = Array.isArray(accountHealth);
+      const healthItems = itemsFrom(accountHealth);
+      const hasHealth = healthItems !== null;
       const collectable = hasHealth
-        ? accountHealth.filter((item) => item.conclusion === "collectable").length
+        ? healthItems.filter((item) => item.conclusion === "collectable").length
         : 0;
       const degraded = hasHealth
-        ? accountHealth.filter((item) => item.conclusion === "degraded").length
+        ? healthItems.filter((item) => item.conclusion === "degraded").length
         : 0;
       const unavailable = hasHealth
-        ? accountHealth.filter((item) => item.conclusion === "uncollectable").length
+        ? healthItems.filter((item) => item.conclusion === "uncollectable").length
         : 0;
       const accountTone = !hasHealth
         ? "badge-neutral"
@@ -760,7 +767,7 @@
           : "账号健康接口暂时不可用。",
       );
 
-      const targetItems = Array.isArray(targets) ? targets : null;
+      const targetItems = itemsFrom(targets);
       const backlog = targetItems
         ? targetItems.filter((item) => item.backlog_detected).length
         : 0;
@@ -825,8 +832,9 @@
         return;
       }
       const items = [];
-      if (Array.isArray(accountHealth)) {
-        accountHealth
+      const healthItems = itemsFrom(accountHealth);
+      if (healthItems) {
+        healthItems
           .filter((item) => item.conclusion !== "collectable")
           .forEach((item) => {
             const unavailable = item.conclusion === "uncollectable";
@@ -839,8 +847,9 @@
             ));
           });
       }
-      if (Array.isArray(targets)) {
-        targets.forEach((target) => {
+      const targetItems = itemsFrom(targets);
+      if (targetItems) {
+        targetItems.forEach((target) => {
           if (target.flood_wait) {
             items.push(queueItem(
               "采集目标限流",

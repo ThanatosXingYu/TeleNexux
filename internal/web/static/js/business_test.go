@@ -49,6 +49,8 @@ func TestBusinessScriptUsesAuthenticatedAPIs(t *testing.T) {
 		`data-dashboard-posture-alert-state`,
 		`renderPosture`,
 		`renderQueue`,
+		`Array.isArray(payload)`,
+		`Array.isArray(payload?.items)`,
 		`Promise.allSettled`,
 		`/api/v1/monitor/targets`,
 		`data-monitor-backlog`,
