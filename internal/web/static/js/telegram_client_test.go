@@ -510,6 +510,14 @@ assert.equal(
   formatPresence({state: "offline", privacy_restricted: true}),
   "精确最后上线时间受限",
 );
+assert.equal(
+  formatPresence({
+    state: "offline",
+    last_seen_at: "2026-11-20T10:00:00Z",
+    privacy_restricted: true,
+  }),
+  "精确最后上线时间受限",
+);
 assert.equal(formatPresence({state: "hidden"}), "精确最后上线时间受限");
 `
 	cmd := exec.Command("node", "-e", testScript)
@@ -533,19 +541,19 @@ func TestTelegramClientPreservesRestoredScrollWithoutChanges(t *testing.T) {
 	body := script[start : start+end]
 
 	for _, required := range []string{
-		"const previousTop = elements.messageScroll?.scrollTop || 0;",
+		"const previousTop = options.restore && Number.isFinite(requestedTop)",
 		"const previousMessages = state.messages;",
 		"const messagesChanged = JSON.stringify(state.messages) !== JSON.stringify(previousMessages);",
 		"if (!latestPage || state.nextBeforeID === 0 || items.length > 0) {",
-		"cacheCurrentMessages();",
 		"elements.loadOlder?.toggleAttribute(\"hidden\", state.nextBeforeID <= 0);",
 		"if (replacePage && previousMessages.length === 0) {",
 		"scrollToBottom();",
 		"} else if (latestPage && previousMessages.length === 0) {",
 		"} else if (!latestPage && elements.messageScroll) {",
-		"} else if (elements.messageScroll && (changed || messagesChanged)) {",
-		"const restoreScrollTop = Number(options.restoreScrollTop);",
-		"elements.messageScroll.scrollTop = Number.isFinite(restoreScrollTop)",
+		"} else if (elements.messageScroll &&",
+		"(changed || messagesChanged || options.restore)) {",
+		"elements.messageScroll.scrollTop = previousTop;",
+		"cacheCurrentMessages();",
 		"scheduleStickyDate();",
 	} {
 		if !strings.Contains(body, required) {
@@ -557,6 +565,12 @@ func TestTelegramClientPreservesRestoredScrollWithoutChanges(t *testing.T) {
 		"} else if (elements.messageScroll) {\n        elements.messageScroll.scrollTop = previousTop;",
 	) {
 		t.Fatal("latest refresh must not overwrite scrollTop when the message window is unchanged")
+	}
+
+	cacheCall := strings.Index(body, "      cacheCurrentMessages();")
+	restoreCall := strings.Index(body, "} else if (elements.messageScroll &&")
+	if cacheCall < 0 || restoreCall < 0 || cacheCall < restoreCall {
+		t.Fatal("message cache must be captured after restoring the intended scroll position")
 	}
 }
 

@@ -596,10 +596,11 @@
       case "online":
         return "在线";
       case "offline": {
+        if (privacyRestricted) {
+          return "精确最后上线时间受限";
+        }
         if (!lastSeen) {
-          return privacyRestricted
-            ? "精确最后上线时间受限"
-            : "最近上线时间不可见";
+          return "最近上线时间不可见";
         }
         const now = Date.now();
         const difference = Math.max(0, now - lastSeen.getTime());
@@ -2109,8 +2110,11 @@
     const chatKey = messageCacheKey(chat);
     const latestPage = mode === "latest";
     const replacePage = mode === "initial";
+    const requestedTop = Number(options.restoreScrollTop);
     const previousHeight = elements.messageScroll?.scrollHeight || 0;
-    const previousTop = elements.messageScroll?.scrollTop || 0;
+    const previousTop = options.restore && Number.isFinite(requestedTop)
+      ? requestedTop
+      : elements.messageScroll?.scrollTop || 0;
     const previousMessages = state.messages;
     elements.messagesLoading?.toggleAttribute("hidden", !replacePage);
     elements.loadOlder?.setAttribute("disabled", "");
@@ -2170,7 +2174,6 @@
       if (changed || messagesChanged) {
         renderMessages();
       }
-      cacheCurrentMessages();
       elements.loadOlder?.toggleAttribute("hidden", state.nextBeforeID <= 0);
       if (replacePage && previousMessages.length === 0) {
         scrollToBottom();
@@ -2178,12 +2181,11 @@
         scrollToBottom();
       } else if (!latestPage && elements.messageScroll) {
         elements.messageScroll.scrollTop = elements.messageScroll.scrollHeight - previousHeight + previousTop;
-      } else if (elements.messageScroll && (changed || messagesChanged)) {
-        const restoreScrollTop = Number(options.restoreScrollTop);
-        elements.messageScroll.scrollTop = Number.isFinite(restoreScrollTop)
-          ? restoreScrollTop
-          : previousTop;
+      } else if (elements.messageScroll &&
+          (changed || messagesChanged || options.restore)) {
+        elements.messageScroll.scrollTop = previousTop;
       }
+      cacheCurrentMessages();
       scheduleStickyDate();
       if (state.pendingMessageTarget) {
         window.requestAnimationFrame(() => {
@@ -2281,6 +2283,9 @@
     if (accountAvailable() && accountVerified()) {
       loadMessages(restored ? "latest" : "initial", false, {
         restore: restored,
+        restoreScrollTop: restored
+          ? state.messageCache.get(chatKey)?.scrollTop
+          : undefined,
       });
     } else if (!restored) {
       showNotice(elements.messagesError, "正在确认真实授权状态，暂不发起 Telegram 请求。");
