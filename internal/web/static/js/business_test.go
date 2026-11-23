@@ -231,3 +231,40 @@ assert.match(
 		t.Fatalf("business.js state copy behavior failed: %v\n%s", err, output)
 	}
 }
+
+func TestBusinessAuditActionsRespectHTTPMethods(t *testing.T) {
+	content, err := os.ReadFile("business.js")
+	if err != nil {
+		t.Fatalf("read business.js: %v", err)
+	}
+	script := string(content)
+	start := strings.Index(script, "  const auditActionLabel = (method, route) => {")
+	end := strings.Index(script, "\n  const auditResourceLink =")
+	if start < 0 || end <= start {
+		t.Fatal("auditActionLabel helper is missing")
+	}
+	testScript := `
+const assert = require("node:assert/strict");
+` + script[start:end] + `
+const readLabels = {
+  "/api/v1/monitor/rules": "读取监控规则",
+  "/api/v1/retention": "读取留存策略",
+  "/api/v1/retention/legal-holds": "读取法律保留",
+  "/api/v1/settings": "读取系统配置",
+};
+for (const [route, label] of Object.entries(readLabels)) {
+  assert.equal(auditActionLabel("GET", route), label);
+}
+assert.equal(auditActionLabel("POST", "/api/v1/monitor/rules"), "创建监控规则");
+assert.equal(auditActionLabel("PATCH", "/api/v1/monitor/rules/3"), "更新监控规则");
+assert.equal(auditActionLabel("PUT", "/api/v1/retention"), "修改留存策略");
+assert.equal(auditActionLabel("POST", "/api/v1/retention/legal-holds"), "添加法律保留");
+assert.equal(auditActionLabel("DELETE", "/api/v1/retention/legal-holds/3"), "解除法律保留");
+assert.equal(auditActionLabel("PUT", "/api/v1/settings"), "修改系统配置");
+`
+	cmd := exec.Command("node", "-e", testScript)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("business.js audit action behavior failed: %v\n%s", err, output)
+	}
+}

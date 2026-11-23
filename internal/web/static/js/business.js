@@ -427,10 +427,17 @@
     if (value.includes("/monitor/alerts/") && value.includes("/resolve")) return "解决告警";
     if (value.includes("/monitor/alerts/")) return "更新告警";
     if (value.includes("/monitor/rules/") && method === "DELETE") return "删除监控规则";
-    if (value.includes("/monitor/rules/")) return "更新监控规则";
-    if (value.includes("/monitor/rules")) return "创建监控规则";
-    if (value.includes("/retention/legal-holds")) return "修改法律保留";
-    if (value.includes("/retention")) return "修改留存策略";
+    if (value.includes("/monitor/rules")) {
+      if (method === "GET") return "读取监控规则";
+      if (method === "POST") return "创建监控规则";
+      return "更新监控规则";
+    }
+    if (value.includes("/retention/legal-holds")) {
+      return method === "GET" ? "读取法律保留" : method === "DELETE" ? "解除法律保留" : "添加法律保留";
+    }
+    if (value.includes("/retention")) {
+      return method === "GET" ? "读取留存策略" : "修改留存策略";
+    }
     if (value.includes("/messages") && value.includes("/delete")) return "删除消息";
     if (value.includes("/messages") && value.includes("/forward")) return "转发消息";
     if (value.includes("/messages")) return "操作消息";
@@ -439,7 +446,7 @@
     if (value.includes("/accounts") && method === "PATCH") return "修改账号";
     if (value.includes("/accounts") && value.includes("/verify")) return "校验账号";
     if (value.includes("/groups")) return method === "GET" ? "读取账号分组" : "修改账号分组";
-    if (value.includes("/settings")) return "修改系统配置";
+    if (value.includes("/settings")) return method === "GET" ? "读取系统配置" : "修改系统配置";
     if (value.includes("/auth/users")) return "管理本地用户";
     return {
       GET: "读取数据",
