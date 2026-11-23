@@ -124,6 +124,15 @@ func TestBusinessPagesExposeRealDataControls(t *testing.T) {
 			"data-correlation-type",
 			"data-correlation-refresh",
 			`value="crypto_address"`,
+			`data-correlation-disposition-form`,
+		},
+		"/cases": {
+			"data-case-list",
+			"data-case-tab=\"overview\"",
+			`aria-controls="case-panel-overview"`,
+			`role="tabpanel"`,
+			"data-case-detail-empty-title",
+			"data-case-create-form",
 		},
 		"/reports": {
 			"data-report-chart",

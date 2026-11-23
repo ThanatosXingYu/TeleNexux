@@ -3247,13 +3247,44 @@
     const manifestIssues = document.querySelector("[data-evidence-manifest-issues]");
     const manifestIssuesWrap = document.querySelector("[data-evidence-manifest-issues-wrap]");
     const manifestIssuesEmpty = document.querySelector("[data-evidence-manifest-empty]");
+    const refreshButton = document.querySelector("[data-report-refresh]");
     let accounts = [];
+    let requestID = 0;
+
+    const resetManifest = () => {
+      if (manifestState) {
+        manifestState.className = "badge badge-neutral";
+        manifestState.textContent = "未生成";
+      }
+      [
+        "actor",
+        "generated",
+        "events",
+        "messages",
+        "batches",
+        "completeness",
+        "sequence",
+        "observed",
+        "sha",
+      ].forEach((name) => {
+        setText(`[data-evidence-manifest-${name}]`, "—");
+      });
+      manifestIssues?.replaceChildren();
+      manifestIssuesWrap?.setAttribute("hidden", "");
+      manifestIssuesEmpty?.setAttribute("hidden", "");
+    };
 
     const load = async () => {
+      const currentRequest = ++requestID;
       showNotice(error);
       chart.setAttribute("aria-busy", "true");
+      days?.setAttribute("disabled", "");
+      refreshButton?.setAttribute("disabled", "");
       try {
         const report = await api(`/api/v1/reports?days=${encodeURIComponent(days?.value || "7")}`);
+        if (currentRequest !== requestID) {
+          return;
+        }
         const compareByDay = Array.isArray(report?.compare_by_day)
           ? report.compare_by_day
           : (Array.isArray(report?.by_day) ? report.by_day : []);
@@ -3309,9 +3340,23 @@
         tableWrap?.toggleAttribute("hidden", compareByDay.length === 0);
         empty?.toggleAttribute("hidden", compareByDay.length > 0 || currentTotal > 0);
       } catch (requestError) {
+        if (currentRequest !== requestID) {
+          return;
+        }
         showNotice(error, requestError.message, true);
+        setText("[data-report-generated]", "读取失败");
+        const accountList = document.querySelector("[data-report-accounts]");
+        accountList?.replaceChildren(createEmptyCopy("账号分布暂时无法读取，请重试。"));
+        chart.replaceChildren(createEmptyCopy("报表读取失败，请检查采集状态后重试。"));
+        tableBody?.replaceChildren();
+        tableWrap?.setAttribute("hidden", "");
+        empty?.setAttribute("hidden", "");
       } finally {
-        chart.removeAttribute("aria-busy");
+        if (currentRequest === requestID) {
+          chart.removeAttribute("aria-busy");
+          days?.removeAttribute("disabled");
+          refreshButton?.removeAttribute("disabled");
+        }
       }
     };
 
@@ -3321,6 +3366,11 @@
         button.disabled = true;
       }
       showNotice(manifestError);
+      resetManifest();
+      if (manifestState) {
+        manifestState.className = "badge badge-neutral";
+        manifestState.textContent = "生成中";
+      }
       try {
         const daysValue = encodeURIComponent(days?.value || "7");
         const manifest = await api(`/api/v1/evidence/manifest?days=${daysValue}`);
@@ -3384,7 +3434,16 @@
         manifestIssuesWrap?.toggleAttribute("hidden", issues.length === 0);
         manifestIssuesEmpty?.toggleAttribute("hidden", issues.length > 0);
       } catch (requestError) {
+        if (manifestState) {
+          manifestState.className = "badge badge-red";
+          manifestState.textContent = "生成失败";
+        }
         showNotice(manifestError, requestError.message, true);
+        resetManifest();
+        if (manifestState) {
+          manifestState.className = "badge badge-red";
+          manifestState.textContent = "生成失败";
+        }
       } finally {
         if (button) {
           button.disabled = false;
@@ -3392,7 +3451,7 @@
       }
     };
     days?.addEventListener("change", load);
-    document.querySelector("[data-report-refresh]")?.addEventListener("click", load);
+    refreshButton?.addEventListener("click", load);
     document.querySelector("[data-evidence-manifest-generate]")
       ?.addEventListener("click", generateManifest);
     loadAccounts()
@@ -3466,7 +3525,6 @@
     }
     const empty = document.querySelector("[data-case-empty]");
     const error = document.querySelector("[data-case-error]");
-    const permissionNote = document.querySelector("[data-case-permission]");
     const detailEmpty = document.querySelector("[data-case-detail-empty]");
     const detailBody = document.querySelector("[data-case-detail-body]");
     const filter = document.querySelector("[data-case-filter]");
@@ -3506,6 +3564,7 @@
     let selectedCase = null;
     let selectedDetail = null;
     let permissions = new Set();
+    let permissionsLoaded = false;
     let loading = false;
     let requestID = 0;
 
@@ -3517,9 +3576,8 @@
     const canWrite = () => permissions.has("case:write");
     const showPermission = () => {
       document.querySelectorAll("[data-case-write]").forEach((control) => {
-        control.hidden = !canWrite();
+        control.hidden = permissionsLoaded && !canWrite();
       });
-      permissionNote?.toggleAttribute("hidden", canWrite());
     };
     const loadPermissions = async () => {
       try {
@@ -3532,6 +3590,7 @@
       } catch {
         permissions = new Set();
       }
+      permissionsLoaded = true;
       showPermission();
     };
     const statusBadgeClass = (status) => ({
@@ -3552,6 +3611,24 @@
     };
     const showMutationError = (notice, requestError) => {
       showNotice(notice, explainMutationError(requestError), true);
+    };
+    const renderDetailEmpty = (title, copy) => {
+      setText("[data-case-detail-empty-title]", title);
+      setText("[data-case-detail-empty-copy]", copy);
+      detailEmpty?.removeAttribute("hidden");
+      detailBody?.setAttribute("hidden", "");
+    };
+    const resetDetailEmpty = () => {
+      setText(
+        "[data-case-detail-empty-title]",
+        cases.length ? "选择案件查看详情" : "还没有调查案件",
+      );
+      setText(
+        "[data-case-detail-empty-copy]",
+        cases.length
+          ? "左侧选择案件后，可查看概览、证据引用和追加式时间线。"
+          : "创建案件后，可把证据、批次和告警组织到同一条调查路径中。",
+      );
     };
 
     const renderCaseRow = (item) => {
@@ -3789,6 +3866,7 @@
         const active = tab.dataset.caseTab === name;
         tab.classList.toggle("active", active);
         tab.setAttribute("aria-selected", String(active));
+        tab.tabIndex = active ? 0 : -1;
       });
       document.querySelectorAll("[data-case-panel]").forEach((panel) => {
         panel.hidden = panel.dataset.casePanel !== name;
@@ -3807,6 +3885,9 @@
         renderCaseList();
       } catch (requestError) {
         showNotice(error, `读取案件详情失败：${requestError.message}`, true);
+        if (selectedCase && Number(selectedCase.id) === Number(caseID)) {
+          renderDetailEmpty("案件详情读取失败", "请重试，或从左侧重新选择案件。");
+        }
       }
     };
 
@@ -3819,7 +3900,7 @@
       selectedDetail = null;
       setTab("overview");
       renderCaseList();
-      renderDetail();
+      renderDetailEmpty("正在读取案件详情", "正在加载概览、证据引用和调查时间线。");
       showNotice(error);
       await loadCase(caseID);
     };
@@ -3831,6 +3912,9 @@
       loading = true;
       const currentRequest = ++requestID;
       showNotice(error);
+      const refresh = document.querySelector("[data-case-refresh]");
+      refresh?.setAttribute("disabled", "");
+      refresh?.setAttribute("aria-busy", "true");
       try {
         const payload = await api("/api/v1/cases");
         if (currentRequest !== requestID) {
@@ -3848,6 +3932,8 @@
         renderDetail();
         if (selectedCase) {
           await loadCase(selectedCase.id);
+        } else {
+          resetDetailEmpty();
         }
       } catch (requestError) {
         if (currentRequest === requestID) {
@@ -3856,8 +3942,11 @@
           list.toggleAttribute("hidden", true);
           empty?.toggleAttribute("hidden", true);
           setText("[data-case-summary]", "案件列表暂不可用。");
+          renderDetailEmpty("案件列表暂时不可用", "请稍后重试，当前页面不会伪造案件数据。");
         }
       } finally {
+        refresh?.removeAttribute("disabled");
+        refresh?.removeAttribute("aria-busy");
         loading = false;
       }
     };
@@ -3922,6 +4011,26 @@
     document.querySelector("[data-case-refresh]")?.addEventListener("click", () => load());
     document.querySelectorAll("[data-case-tab]").forEach((tab) => {
       tab.addEventListener("click", () => setTab(tab.dataset.caseTab));
+      tab.addEventListener("keydown", (event) => {
+        const tabs = [...document.querySelectorAll("[data-case-tab]")];
+        const index = tabs.indexOf(tab);
+        let nextIndex = index;
+        if (event.key === "ArrowRight") {
+          nextIndex = (index + 1) % tabs.length;
+        } else if (event.key === "ArrowLeft") {
+          nextIndex = (index - 1 + tabs.length) % tabs.length;
+        } else if (event.key === "Home") {
+          nextIndex = 0;
+        } else if (event.key === "End") {
+          nextIndex = tabs.length - 1;
+        } else {
+          return;
+        }
+        event.preventDefault();
+        const next = tabs[nextIndex];
+        setTab(next.dataset.caseTab);
+        next.focus();
+      });
     });
     filter?.addEventListener("change", renderCaseList);
 

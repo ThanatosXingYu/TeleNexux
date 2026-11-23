@@ -25,7 +25,6 @@
   </div>
 </section>
 
-<p class="form-notice" data-case-permission hidden>当前角色可查看案件和证据引用，但不能创建、编辑或处置案件。</p>
 <p class="form-notice form-notice-error" data-case-error hidden></p>
 
 <div class="case-workspace">
@@ -48,8 +47,8 @@
   <section class="card case-detail-card" aria-label="案件详情" data-case-detail>
     <div class="empty-state compact" data-case-detail-empty>
       <span class="empty-icon"><span class="icon icon-clipboard-list" aria-hidden="true"></span></span>
-      <h2>选择案件查看详情</h2>
-      <p>左侧选择案件后，可查看概览、证据引用和追加式时间线。</p>
+      <h2 data-case-detail-empty-title>选择案件查看详情</h2>
+      <p data-case-detail-empty-copy>左侧选择案件后，可查看概览、证据引用和追加式时间线。</p>
     </div>
     <div class="case-detail-body" data-case-detail-body hidden>
       <header class="case-detail-header">
@@ -62,15 +61,19 @@
       </header>
 
       <div class="case-detail-tabs" role="tablist" aria-label="案件详情视图">
-        <button class="case-tab active" type="button" role="tab" aria-selected="true"
+        <button id="case-tab-overview" class="case-tab active" type="button" role="tab"
+          aria-selected="true" aria-controls="case-panel-overview" tabindex="0"
           data-case-tab="overview">概览</button>
-        <button class="case-tab" type="button" role="tab" aria-selected="false"
+        <button id="case-tab-references" class="case-tab" type="button" role="tab"
+          aria-selected="false" aria-controls="case-panel-references" tabindex="-1"
           data-case-tab="references">证据引用</button>
-        <button class="case-tab" type="button" role="tab" aria-selected="false"
+        <button id="case-tab-timeline" class="case-tab" type="button" role="tab"
+          aria-selected="false" aria-controls="case-panel-timeline" tabindex="-1"
           data-case-tab="timeline">时间线</button>
       </div>
 
-      <section class="case-panel" data-case-panel="overview">
+      <section id="case-panel-overview" class="case-panel" role="tabpanel"
+        aria-labelledby="case-tab-overview" data-case-panel="overview">
         <div class="case-summary-block">
           <div class="case-summary-copy">
             <h3>案件摘要</h3>
@@ -89,7 +92,8 @@
         </dl>
       </section>
 
-      <section class="case-panel" data-case-panel="references" hidden>
+      <section id="case-panel-references" class="case-panel" role="tabpanel"
+        aria-labelledby="case-tab-references" data-case-panel="references" hidden>
         <div class="case-section-heading">
           <div>
             <h3>证据来源</h3>
@@ -105,7 +109,8 @@
         </div>
       </section>
 
-      <section class="case-panel" data-case-panel="timeline" hidden>
+      <section id="case-panel-timeline" class="case-panel" role="tabpanel"
+        aria-labelledby="case-tab-timeline" data-case-panel="timeline" hidden>
         <div class="case-section-heading">
           <div>
             <h3>调查时间线</h3>
