@@ -20,7 +20,7 @@ func TestDashboardRendersSharedLayout(t *testing.T) {
 	body := recorder.Body.String()
 	for _, expected := range []string{
 		"<title>工作台 · TeleNexus</title>",
-		"欢迎回来，管理员",
+		"欢迎回来，admin",
 		`class="menu-entry active" href="/"`,
 		`data-page-tabs data-current-path="/"`,
 		`class="page-tab is-affix active" data-tab-path="/"`,
@@ -166,7 +166,8 @@ func TestLoginRendersWithoutAdminShell(t *testing.T) {
 	}
 	if strings.Contains(body, `minlength="8"`) ||
 		strings.Contains(body, "至少 8 位") ||
-		strings.Contains(body, `maxlength="128"`) {
+		strings.Contains(body, `maxlength="128"`) ||
+		strings.Contains(body, "最多 128 个字符") {
 		t.Error("login page must allow local passwords without a format limit")
 	}
 	if strings.Contains(body, `minlength="12"`) || strings.Contains(body, "至少 12 位") {
@@ -401,6 +402,47 @@ func TestOnlyCurrentNavigationGroupIsMarkedCurrent(t *testing.T) {
 	}
 	if !strings.Contains(body, `class="menu-group" data-menu-group="monitor"`) {
 		t.Fatal("other navigation groups must be collapsed and lack current styling")
+	}
+}
+
+func TestAuditNavigationAndPageRequireAuditPermission(t *testing.T) {
+	renderer, err := New()
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	session := Session{
+		Actor:       "viewer",
+		Role:        "viewer",
+		Permissions: []string{"account:read", "dashboard:read"},
+	}
+	handler := renderer.Handler(session)
+	request := httptest.NewRequest(http.MethodGet, "/system", nil)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("system page status = %d, want 200", recorder.Code)
+	}
+	if strings.Contains(recorder.Body.String(), `href="/system/audit"`) {
+		t.Fatal("audit navigation must be hidden from users without audit:read")
+	}
+
+	renderer, err = New()
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	handler = renderer.Handler(Session{
+		Actor:       "auditor",
+		Role:        "administrator",
+		Permissions: []string{"audit:read"},
+	})
+	request = httptest.NewRequest(http.MethodGet, "/system/audit", nil)
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("audit page status = %d, want 200", recorder.Code)
+	}
+	if !strings.Contains(recorder.Body.String(), `class="submenu-item active" href="/system/audit"`) {
+		t.Fatal("audit page did not select the audit submenu")
 	}
 }
 

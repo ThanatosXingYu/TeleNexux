@@ -452,6 +452,8 @@ func (a *API) Handler() http.Handler {
 		a.requireAPIPermission(auth.PermissionMessageRead, a.correlationAnalysis))
 	mux.HandleFunc("GET /api/v1/evidence/manifest",
 		a.requireAPIPermission(auth.PermissionReportRead, a.evidenceManifest))
+	mux.Handle("GET /system/audit",
+		a.requirePagePermission(auth.PermissionAuditRead, a.web))
 	mux.Handle("GET /", a.requirePage(a.web))
 
 	mux.HandleFunc("GET /api/v1/accounts",
@@ -1867,10 +1869,27 @@ func (a *API) requireAPIPermission(
 
 func (a *API) requirePage(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := a.authorizedSession(w, r, true); !ok {
+		session, ok := a.authorizedSession(w, r, true)
+		if !ok {
 			return
 		}
-		next.ServeHTTP(w, r)
+		principal := auth.Principal{Actor: session.Actor, Role: session.Role}
+		next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), principal)))
+	})
+}
+
+func (a *API) requirePagePermission(permission string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		session, ok := a.authorizedSession(w, r, true)
+		if !ok {
+			return
+		}
+		if !auth.CanAccess(session.Role, permission) {
+			http.Error(w, "当前操作者没有访问权限", http.StatusForbidden)
+			return
+		}
+		principal := auth.Principal{Actor: session.Actor, Role: session.Role}
+		next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), principal)))
 	})
 }
 

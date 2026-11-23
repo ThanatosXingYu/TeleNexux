@@ -1,0 +1,117 @@
+{{define "audit.html"}}
+<section class="card business-filter-card" aria-label="操作审计筛选">
+  <form class="business-filter-form audit-filter-form" data-audit-filter>
+    <label class="field">
+      <span>操作人</span>
+      <input name="actor" type="search" maxlength="64" placeholder="用户名">
+    </label>
+    <label class="field">
+      <span>动作</span>
+      <select name="method">
+        <option value="">全部动作</option>
+        <option value="GET">读取</option>
+        <option value="POST">创建或执行</option>
+        <option value="PUT">更新</option>
+        <option value="PATCH">修改</option>
+        <option value="DELETE">删除</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>资源</span>
+      <select name="resource_type">
+        <option value="">全部资源</option>
+        <option value="account">账号</option>
+        <option value="chat">会话</option>
+        <option value="monitor_rule">监控规则</option>
+        <option value="monitor_alert">监控告警</option>
+        <option value="notification_delivery">通知投递</option>
+        <option value="account_group">账号分组</option>
+        <option value="legal_hold">法律保留</option>
+        <option value="api">其他接口</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>账号</span>
+      <input name="resource_id" type="search" maxlength="64" inputmode="numeric" placeholder="账号 ID">
+      <small class="field-hint">选择账号资源时按资源 ID 精确筛选。</small>
+    </label>
+    <label class="field">
+      <span>结果</span>
+      <select name="outcome">
+        <option value="">全部结果</option>
+        <option value="success">成功</option>
+        <option value="denied">拒绝</option>
+        <option value="failure">失败</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>开始时间</span>
+      <input name="from" type="datetime-local">
+    </label>
+    <label class="field">
+      <span>结束时间</span>
+      <input name="to" type="datetime-local">
+    </label>
+    <button class="button button-primary" type="submit">
+      <span class="icon icon-search" aria-hidden="true"></span>
+      筛选
+    </button>
+    <button class="button button-secondary" type="reset" data-audit-reset>重置</button>
+  </form>
+</section>
+
+<section class="card audit-page-card" aria-label="操作审计时间轴">
+  <div class="card-header">
+    <div>
+      <h2>操作时间轴</h2>
+      <span class="muted" data-audit-summary>正在读取操作审计...</span>
+    </div>
+    <button class="button button-secondary" type="button" data-audit-refresh>
+      <span class="icon icon-refresh-cw" aria-hidden="true"></span>
+      刷新
+    </button>
+  </div>
+  <p class="form-notice form-notice-error" data-audit-error hidden></p>
+  <p class="form-notice" data-audit-permission hidden>当前角色无权读取操作审计。</p>
+  <div class="audit-timeline" data-audit-list></div>
+  <div class="empty-state compact" data-audit-empty hidden>
+    <span class="empty-icon"><span class="icon icon-shield-check" aria-hidden="true"></span></span>
+    <h2>没有匹配的审计记录</h2>
+    <p>调整操作人、资源、结果或时间范围后重试。</p>
+  </div>
+  <div class="business-pagination" data-audit-pagination hidden>
+    <button class="button button-secondary" type="button" data-audit-prev>上一页</button>
+    <span data-audit-page>第 1 页</span>
+    <button class="button button-secondary" type="button" data-audit-next>下一页</button>
+  </div>
+</section>
+
+<dialog class="account-dialog audit-detail-dialog" id="audit-detail-dialog"
+  aria-labelledby="audit-detail-title">
+  <article class="dialog-card">
+    <header class="dialog-header">
+      <div>
+        <h2 id="audit-detail-title" data-audit-detail-title>审计详情</h2>
+        <p data-audit-detail-subtitle>正在读取记录...</p>
+      </div>
+      <button class="tool-button" type="button" data-audit-detail-close
+        aria-label="关闭审计详情">
+        <span class="icon icon-x" aria-hidden="true"></span>
+      </button>
+    </header>
+    <dl class="audit-detail-grid" data-audit-detail-facts></dl>
+    <div class="audit-detail-section">
+      <h3>资源关联</h3>
+      <div data-audit-detail-links></div>
+    </div>
+    <p class="audit-redaction-note">
+      这里只展示脱敏后的请求元数据，不包含请求正文、凭据、验证码或会话内容。
+    </p>
+    <div class="dialog-actions">
+      <button class="button button-secondary" type="button" data-audit-detail-close>关闭</button>
+    </div>
+  </article>
+</dialog>
+
+<div class="account-toast" data-business-toast role="status" aria-live="polite" hidden></div>
+{{end}}

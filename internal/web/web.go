@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/ThanatosXingYu/TeleNexux/internal/auth"
 )
 
 //go:embed templates/*.html static/*
@@ -63,6 +65,12 @@ type accountSummary struct {
 	Role     string
 }
 
+type Session struct {
+	Actor       string
+	Role        string
+	Permissions []string
+}
+
 type Renderer struct {
 	templates  *template.Template
 	fileServer http.Handler
@@ -83,30 +91,54 @@ func New() (*Renderer, error) {
 	}, nil
 }
 
-func (r *Renderer) Handler() http.Handler {
+func (r *Renderer) Handler(sessions ...Session) http.Handler {
+	session := defaultSession()
+	if len(sessions) > 0 {
+		session = sessions[0]
+	}
+	return r.handler(session)
+}
+
+func (r *Renderer) handler(session Session) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.StripPrefix("/static/", r.fileServer))
-	mux.HandleFunc("GET /", r.dashboard)
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, req *http.Request) {
+		r.dashboard(w, req, sessionForRequest(req, session))
+	})
 	mux.HandleFunc("GET /login", r.login)
-	mux.HandleFunc("GET /accounts", r.accounts)
-	mux.HandleFunc("GET /accounts/{id}/web", r.accountWorkspace)
-	mux.HandleFunc("GET /accounts/{id}", r.accountDetail)
+	mux.HandleFunc("GET /accounts", func(w http.ResponseWriter, req *http.Request) {
+		r.accounts(w, req, sessionForRequest(req, session))
+	})
+	mux.HandleFunc("GET /accounts/{id}/web", func(w http.ResponseWriter, req *http.Request) {
+		r.accountWorkspace(w, req, sessionForRequest(req, session))
+	})
+	mux.HandleFunc("GET /accounts/{id}", func(w http.ResponseWriter, req *http.Request) {
+		r.accountDetail(w, req, sessionForRequest(req, session))
+	})
 	for _, page := range pages {
 		if page.Path == "/accounts" || page.Path == "/system" ||
 			page.Path == "/system/health" || page.Path == "/system/audit" {
 			continue
 		}
-		mux.HandleFunc("GET "+page.Path, r.businessPage(page))
+		mux.HandleFunc("GET "+page.Path, func(w http.ResponseWriter, req *http.Request) {
+			r.businessPage(page, sessionForRequest(req, session))(w, req)
+		})
 	}
-	mux.HandleFunc("GET /system", r.system)
-	mux.HandleFunc("GET /system/health", r.healthSettings)
-	mux.HandleFunc("GET /system/audit", r.auditSettings)
+	mux.HandleFunc("GET /system", func(w http.ResponseWriter, req *http.Request) {
+		r.system(w, req, sessionForRequest(req, session))
+	})
+	mux.HandleFunc("GET /system/health", func(w http.ResponseWriter, req *http.Request) {
+		r.healthSettings(w, req, sessionForRequest(req, session))
+	})
+	mux.HandleFunc("GET /system/audit", func(w http.ResponseWriter, req *http.Request) {
+		r.auditSettings(w, req, sessionForRequest(req, session))
+	})
 	return secureHeaders(mux)
 }
 
-func (r *Renderer) dashboard(w http.ResponseWriter, req *http.Request) {
+func (r *Renderer) dashboard(w http.ResponseWriter, req *http.Request, session Session) {
 	if req.URL.Path != "/" {
-		r.notFound(w, req)
+		r.notFound(w, req, session)
 		return
 	}
 	r.render(w, pageData{
@@ -115,11 +147,11 @@ func (r *Renderer) dashboard(w http.ResponseWriter, req *http.Request) {
 		ActivePath: "/",
 		TabPath:    "/",
 		Page:       "dashboard",
-		Navigation: navigation("/"),
+		Navigation: navigation("/", session),
 		Breadcrumbs: []breadcrumb{
 			{Label: "工作台"},
 		},
-		Account: defaultAccount,
+		Account: accountForSession(session),
 	})
 }
 
@@ -134,23 +166,23 @@ func (r *Renderer) login(w http.ResponseWriter, _ *http.Request) {
 	}
 }
 
-func (r *Renderer) accounts(w http.ResponseWriter, _ *http.Request) {
+func (r *Renderer) accounts(w http.ResponseWriter, _ *http.Request, session Session) {
 	r.render(w, pageData{
 		Title:       "账号列表",
 		Section:     "账号列表",
 		ActivePath:  "/accounts",
 		TabPath:     "/accounts",
 		Page:        "accounts",
-		Navigation:  navigation("/accounts"),
+		Navigation:  navigation("/accounts", session),
 		Breadcrumbs: []breadcrumb{{Label: "工作台", Path: "/"}, {Label: "账号管理"}, {Label: "账号列表"}},
-		Account:     defaultAccount,
+		Account:     accountForSession(session),
 	})
 }
 
-func (r *Renderer) accountDetail(w http.ResponseWriter, req *http.Request) {
+func (r *Renderer) accountDetail(w http.ResponseWriter, req *http.Request, session Session) {
 	accountID, err := strconv.ParseInt(req.PathValue("id"), 10, 64)
 	if err != nil || accountID <= 0 {
-		r.notFound(w, req)
+		r.notFound(w, req, session)
 		return
 	}
 	r.render(w, pageData{
@@ -159,17 +191,17 @@ func (r *Renderer) accountDetail(w http.ResponseWriter, req *http.Request) {
 		ActivePath:  "/accounts",
 		TabPath:     req.URL.Path,
 		Page:        "account-detail",
-		Navigation:  navigation("/accounts"),
+		Navigation:  navigation("/accounts", session),
 		Breadcrumbs: []breadcrumb{{Label: "工作台", Path: "/"}, {Label: "账号管理", Path: "/accounts"}, {Label: "聊天查看"}},
-		Account:     defaultAccount,
+		Account:     accountForSession(session),
 		AccountID:   accountID,
 	})
 }
 
-func (r *Renderer) accountWorkspace(w http.ResponseWriter, req *http.Request) {
+func (r *Renderer) accountWorkspace(w http.ResponseWriter, req *http.Request, session Session) {
 	accountID, err := strconv.ParseInt(req.PathValue("id"), 10, 64)
 	if err != nil || accountID <= 0 {
-		r.notFound(w, req)
+		r.notFound(w, req, session)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -180,7 +212,7 @@ func (r *Renderer) accountWorkspace(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-func (r *Renderer) system(w http.ResponseWriter, _ *http.Request) {
+func (r *Renderer) system(w http.ResponseWriter, _ *http.Request, session Session) {
 	r.render(w, pageData{
 		Title:       "系统配置",
 		Section:     "系统配置",
@@ -189,13 +221,13 @@ func (r *Renderer) system(w http.ResponseWriter, _ *http.Request) {
 		TabPath:     "/system",
 		Page:        "system",
 		SettingsTab: "basic",
-		Navigation:  navigation("/system"),
+		Navigation:  navigation("/system", session),
 		Breadcrumbs: []breadcrumb{{Label: "工作台", Path: "/"}, {Label: "系统配置"}, {Label: "基础配置"}},
-		Account:     defaultAccount,
+		Account:     accountForSession(session),
 	})
 }
 
-func (r *Renderer) healthSettings(w http.ResponseWriter, _ *http.Request) {
+func (r *Renderer) healthSettings(w http.ResponseWriter, _ *http.Request, session Session) {
 	r.render(w, pageData{
 		Title:       "服务状态",
 		Section:     "服务状态",
@@ -204,13 +236,13 @@ func (r *Renderer) healthSettings(w http.ResponseWriter, _ *http.Request) {
 		TabPath:     "/system/health",
 		Page:        "system",
 		SettingsTab: "status",
-		Navigation:  navigation("/system/health"),
+		Navigation:  navigation("/system/health", session),
 		Breadcrumbs: []breadcrumb{{Label: "工作台", Path: "/"}, {Label: "系统配置", Path: "/system"}, {Label: "服务状态"}},
-		Account:     defaultAccount,
+		Account:     accountForSession(session),
 	})
 }
 
-func (r *Renderer) auditSettings(w http.ResponseWriter, _ *http.Request) {
+func (r *Renderer) auditSettings(w http.ResponseWriter, _ *http.Request, session Session) {
 	r.render(w, pageData{
 		Title:       "操作审计",
 		Section:     "操作审计",
@@ -218,13 +250,13 @@ func (r *Renderer) auditSettings(w http.ResponseWriter, _ *http.Request) {
 		ActivePath:  "/system/audit",
 		TabPath:     "/system/audit",
 		Page:        "system-audit",
-		Navigation:  navigation("/system/audit"),
+		Navigation:  navigation("/system/audit", session),
 		Breadcrumbs: []breadcrumb{{Label: "工作台", Path: "/"}, {Label: "系统管理"}, {Label: "操作审计"}},
-		Account:     defaultAccount,
+		Account:     accountForSession(session),
 	})
 }
 
-func (r *Renderer) businessPage(page pageDefinition) http.HandlerFunc {
+func (r *Renderer) businessPage(page pageDefinition, session Session) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		path := "/" + strings.TrimPrefix(req.URL.Path, "/")
 		groupLabel := groupLabelForPath(page.Path)
@@ -240,9 +272,9 @@ func (r *Renderer) businessPage(page pageDefinition) http.HandlerFunc {
 			ActivePath:  path,
 			TabPath:     path,
 			Page:        page.Page,
-			Navigation:  navigation(path),
+			Navigation:  navigation(path, session),
 			Breadcrumbs: breadcrumbs,
-			Account:     defaultAccount,
+			Account:     accountForSession(session),
 		})
 	}
 }
@@ -261,7 +293,11 @@ var pages = []pageDefinition{
 	{Path: "/system/audit", Group: "system", Title: "操作审计", Page: "system-audit", Description: "审查管理员和操作员的敏感操作"},
 }
 
-func navigation(activePath string) []navGroup {
+func navigation(activePath string, session ...Session) []navGroup {
+	current := defaultSession()
+	if len(session) > 0 {
+		current = session[0]
+	}
 	groups := []navGroup{
 		{ID: "workspace", Label: "工作台", Icon: "layout-dashboard", Path: "/"},
 		{
@@ -293,17 +329,20 @@ func navigation(activePath string) []navGroup {
 				{Label: "数据报表", Path: "/reports"},
 			},
 		},
-		{
-			ID:    "system",
-			Label: "系统管理",
-			Icon:  "settings",
-			Items: []navItem{
-				{Label: "基础配置", Path: "/system"},
-				{Label: "服务状态", Path: "/system/health"},
-				{Label: "操作审计", Path: "/system/audit"},
-			},
-		},
 	}
+	systemItems := []navItem{
+		{Label: "基础配置", Path: "/system"},
+		{Label: "服务状态", Path: "/system/health"},
+	}
+	if hasPermission(current, "audit:read") {
+		systemItems = append(systemItems, navItem{Label: "操作审计", Path: "/system/audit"})
+	}
+	groups = append(groups, navGroup{
+		ID:    "system",
+		Label: "系统管理",
+		Icon:  "settings",
+		Items: systemItems,
+	})
 
 	normalizedPath := "/" + strings.Trim(strings.TrimSpace(activePath), "/")
 	if normalizedPath == "/" && strings.TrimSpace(activePath) != "/" {
@@ -340,13 +379,67 @@ func groupLabelForPath(path string) string {
 	return ""
 }
 
-var defaultAccount = accountSummary{
-	Name:     "管理员",
-	Initials: "TN",
-	Role:     "系统管理员",
+func defaultSession() Session {
+	return Session{
+		Actor: "admin",
+		Role:  "administrator",
+		Permissions: []string{
+			"audit:read", "dashboard:read", "account:read", "account:write",
+			"group:read", "group:write", "chat:read", "chat:operate",
+			"monitor:read", "monitor:write", "monitor:operate", "message:read",
+			"message:write", "report:read", "retention:read", "retention:write",
+			"settings:read", "settings:write", "telegram:auth", "user:read",
+			"user:write", "health:read", "session",
+		},
+	}
 }
 
-func (r *Renderer) notFound(w http.ResponseWriter, req *http.Request) {
+func hasPermission(session Session, permission string) bool {
+	for _, item := range session.Permissions {
+		if item == permission {
+			return true
+		}
+	}
+	return false
+}
+
+func accountForSession(session Session) accountSummary {
+	name := strings.TrimSpace(session.Actor)
+	if name == "" {
+		name = "本地用户"
+	}
+	role := map[string]string{
+		"administrator": "系统管理员",
+		"operator":      "操作员",
+		"viewer":        "只读查看者",
+	}[session.Role]
+	if role == "" {
+		role = session.Role
+	}
+	initials := []rune(strings.ToUpper(name))
+	if len(initials) > 2 {
+		initials = initials[:2]
+	}
+	return accountSummary{
+		Name:     name,
+		Initials: string(initials),
+		Role:     role,
+	}
+}
+
+func sessionForRequest(req *http.Request, fallback Session) Session {
+	principal, ok := auth.PrincipalFromContext(req.Context())
+	if !ok {
+		return fallback
+	}
+	return Session{
+		Actor:       principal.Actor,
+		Role:        principal.Role,
+		Permissions: auth.Permissions(principal.Role),
+	}
+}
+
+func (r *Renderer) notFound(w http.ResponseWriter, req *http.Request, session Session) {
 	w.WriteHeader(http.StatusNotFound)
 	r.render(w, pageData{
 		Title:       "页面不存在",
@@ -354,12 +447,12 @@ func (r *Renderer) notFound(w http.ResponseWriter, req *http.Request) {
 		Description: "你访问的页面尚未创建，或链接已经失效。",
 		ActivePath:  req.URL.Path,
 		Page:        "notfound",
-		Navigation:  navigation(req.URL.Path),
+		Navigation:  navigation(req.URL.Path, session),
 		Breadcrumbs: []breadcrumb{
 			{Label: "工作台", Path: "/"},
 			{Label: "页面不存在"},
 		},
-		Account: defaultAccount,
+		Account: accountForSession(session),
 	})
 }
 

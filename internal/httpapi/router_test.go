@@ -836,6 +836,67 @@ func TestOperationAuditFiltersUseValidatedParameters(t *testing.T) {
 	}
 }
 
+func TestAuditPageRequiresAuditReadPermission(t *testing.T) {
+	manager, err := auth.NewTestManager("admin", "strong-password-123")
+	if err != nil {
+		t.Fatalf("auth.NewTestManager() error = %v", err)
+	}
+	if _, err := manager.CreateUser("viewer", "tiny7", auth.RoleViewer); err != nil {
+		t.Fatalf("CreateUser() error = %v", err)
+	}
+	webHandler, err := web.New()
+	if err != nil {
+		t.Fatalf("web.New() error = %v", err)
+	}
+	api := New(
+		&fakeAccountService{},
+		&fakeTelegramAuthService{},
+		nil,
+		nil,
+		manager,
+		webHandler.Handler(),
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		nil,
+		nil,
+		nil,
+	)
+
+	viewerToken, _, err := manager.CreateUserSession("viewer", auth.RoleViewer)
+	if err != nil {
+		t.Fatalf("CreateUserSession() error = %v", err)
+	}
+	viewerRequest := httptest.NewRequest(http.MethodGet, "/system/audit", nil)
+	viewerRequest.AddCookie(&http.Cookie{Name: auth.CookieName, Value: viewerToken})
+	viewerRecorder := httptest.NewRecorder()
+	api.Handler().ServeHTTP(viewerRecorder, viewerRequest)
+	if viewerRecorder.Code != http.StatusForbidden {
+		t.Fatalf("viewer audit page status = %d, want 403; body: %s",
+			viewerRecorder.Code, viewerRecorder.Body.String())
+	}
+
+	adminToken, _, err := manager.CreateSession()
+	if err != nil {
+		t.Fatalf("CreateSession() error = %v", err)
+	}
+	adminRequest := httptest.NewRequest(http.MethodGet, "/system/audit", nil)
+	adminRequest.AddCookie(&http.Cookie{Name: auth.CookieName, Value: adminToken})
+	adminRecorder := httptest.NewRecorder()
+	api.Handler().ServeHTTP(adminRecorder, adminRequest)
+	if adminRecorder.Code != http.StatusOK {
+		t.Fatalf("admin audit page status = %d, want 200; body: %s",
+			adminRecorder.Code, adminRecorder.Body.String())
+	}
+	body := adminRecorder.Body.String()
+	if !strings.Contains(body, `data-audit-filter`) ||
+		!strings.Contains(body, `href="/system/audit"`) ||
+		!strings.Contains(body, `aria-current="page"`) {
+		t.Fatalf("admin audit page missing controlled workspace or navigation: %s", body)
+	}
+	if strings.Contains(body, "欢迎回来，管理员") {
+		t.Fatal("authenticated page retained the placeholder administrator identity")
+	}
+}
+
 func TestManagementMutationsRequireCSRF(t *testing.T) {
 	manager, err := auth.NewTestManager("admin", "strong-password-123")
 	if err != nil {
