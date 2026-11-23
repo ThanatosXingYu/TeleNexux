@@ -1436,6 +1436,8 @@
       showNotice(notice, "部分目标受到 Telegram FloodWait 限制，将按周期重试。", true);
     } else if (Number(collection.failed_deliveries) > 0) {
       showNotice(notice, "存在最终失败的通知投递，请检查通知渠道和告警详情。", true);
+    } else if (Number(collection.queued_deliveries) > 0) {
+      showNotice(notice, "部分通知仍在等待投递；告警已保留在站内，可稍后查看投递状态。", true);
     }
   };
 
@@ -1618,6 +1620,7 @@
       const targetItems = Array.isArray(targets) ? targets : null;
       const summary = center?.summary || {};
       const failedDeliveries = Number(summary.failed_deliveries) || 0;
+      const queuedDeliveries = Number(summary.queued_deliveries) || 0;
       const targetAttention = targetItems
         ? targetItems.filter((target) =>
           target.flood_wait || target.backlog_detected || Number(target.consecutive_failures) > 0
@@ -1630,11 +1633,20 @@
       const deliveryMetric = document.querySelector("[data-monitor-overview-delivery]");
       if (deliveryMetric) {
         deliveryMetric.closest(".monitor-health-metric").dataset.tone =
-          !center?.summary ? "orange" : failedDeliveries > 0 ? "red" : "green";
+          !center?.summary
+            ? "orange"
+            : failedDeliveries > 0
+              ? "red"
+              : queuedDeliveries > 0
+                ? "orange"
+                : "green";
       }
       const unavailable = !targetItems || !status || !center?.summary;
       const attention = unavailable ||
-        targetAttention > 0 || failedDeliveries > 0 || Boolean(status?.last_error);
+        targetAttention > 0 ||
+        failedDeliveries > 0 ||
+        queuedDeliveries > 0 ||
+        Boolean(status?.last_error);
       overviewState.className = unavailable
         ? "badge badge-neutral"
         : attention
@@ -1650,7 +1662,11 @@
         unavailable
           ? "部分健康数据暂时不可用；已有明细保留，请按下方原因处理。"
           : attention
-            ? `有 ${targetAttention || 0} 个采集目标需要关注${failedDeliveries ? `，${failedDeliveries} 条通知投递失败` : ""}。`
+            ? [
+              `有 ${targetAttention || 0} 个采集目标需要关注`,
+              failedDeliveries ? `${failedDeliveries} 条通知投递失败` : "",
+              queuedDeliveries ? `${queuedDeliveries} 条通知等待投递` : "",
+            ].filter(Boolean).join("，") + "。"
             : "账号调度、采集目标和通知投递均未发现异常。",
       );
       overview?.toggleAttribute("aria-busy", loading);

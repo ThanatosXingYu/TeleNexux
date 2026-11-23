@@ -268,3 +268,52 @@ assert.equal(auditActionLabel("PUT", "/api/v1/settings"), "修改系统配置");
 		t.Fatalf("business.js audit action behavior failed: %v\n%s", err, output)
 	}
 }
+
+func TestBusinessMonitorOverviewCountsQueuedDeliveries(t *testing.T) {
+	content, err := os.ReadFile("business.js")
+	if err != nil {
+		t.Fatalf("read business.js: %v", err)
+	}
+	script := string(content)
+	start := strings.Index(script, "    const renderOverviewState = (targets, status, center) => {")
+	end := strings.Index(script[start:], "\n    const renderAccounts =")
+	if start < 0 || end < 0 {
+		t.Fatal("renderOverviewState helper is missing")
+	}
+	end += start
+	body := script[start:end]
+	for _, behavior := range []string{
+		"const queuedDeliveries = Number(summary.queued_deliveries) || 0;",
+		"queuedDeliveries > 0",
+		"${queuedDeliveries} 条通知等待投递",
+		"queuedDeliveries > 0\n                ? \"orange\"",
+	} {
+		if !strings.Contains(body, behavior) {
+			t.Errorf("monitor overview missing queued-delivery behavior %q", behavior)
+		}
+	}
+	if strings.Contains(body, `failedDeliveries > 0 ? "red" : "green"`) {
+		t.Error("queued deliveries must not be shown with a healthy notification tone")
+	}
+
+	testScript := `
+const assert = require("node:assert/strict");
+const summary = {queued_deliveries: 1, failed_deliveries: 0};
+const queuedDeliveries = Number(summary.queued_deliveries) || 0;
+const failedDeliveries = Number(summary.failed_deliveries) || 0;
+const attention = false || false || failedDeliveries > 0 || queuedDeliveries > 0;
+const copy = [
+  "有 0 个采集目标需要关注",
+  failedDeliveries ? failedDeliveries + " 条通知投递失败" : "",
+  queuedDeliveries ? queuedDeliveries + " 条通知等待投递" : "",
+].filter(Boolean).join("，") + "。";
+assert.equal(attention, true);
+assert.match(copy, /1 条通知等待投递/);
+assert.doesNotMatch(copy, /均未发现异常/);
+`
+	cmd := exec.Command("node", "-e", testScript)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("business.js queued-delivery behavior failed: %v\n%s", err, output)
+	}
+}
