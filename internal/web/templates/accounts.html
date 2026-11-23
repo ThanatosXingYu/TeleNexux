@@ -58,13 +58,20 @@
   </button>
 </section>
 
-<section class="card account-health-card" data-account-health-card hidden aria-labelledby="account-health-title">
+<details class="card account-health-card" data-account-health-card hidden>
+  <summary class="account-health-summary">
+    <span>
+      <strong id="account-health-title">账号健康矩阵</strong>
+      <small>展开查看授权、监听、采集、通知与索引的逐项原因</small>
+    </span>
+    <span class="badge badge-neutral" data-account-health-state>读取中</span>
+  </summary>
   <div class="card-header account-health-header">
     <div>
-      <h2 id="account-health-title">账号健康矩阵</h2>
+      <h2>采集能力详情</h2>
       <p class="business-empty-copy">异常单元格说明具体能力未就绪的原因。</p>
     </div>
-    <span class="badge badge-neutral" data-account-health-state>读取中</span>
+    <span class="badge badge-neutral" data-account-health-count>—</span>
   </div>
   <div class="account-health-legend" aria-label="健康状态图例">
     <span><i class="health-dot is-healthy"></i>正常</span>
@@ -74,7 +81,7 @@
   </div>
   <div class="account-health-list" data-account-health-list></div>
   <p class="form-notice form-notice-error" data-account-health-error hidden></p>
-</section>
+</details>
 
 <section class="account-batch-bar" data-account-batch-bar aria-label="批量账号操作" hidden>
   <span class="account-batch-summary">已选择 <strong data-account-selected-count>0</strong> 个账号</span>

@@ -604,6 +604,7 @@
   const accountHealthCard = document.querySelector("[data-account-health-card]");
   const accountHealthList = document.querySelector("[data-account-health-list]");
   const accountHealthState = document.querySelector("[data-account-health-state]");
+  const accountHealthCount = document.querySelector("[data-account-health-count]");
   const accountHealthError = document.querySelector("[data-account-health-error]");
   const accountToast = document.querySelector("[data-account-toast]");
   const profileDialog = document.getElementById("account-profile-dialog");
@@ -1140,6 +1141,9 @@
         : "暂无账号";
       accountHealthState.className = "badge badge-neutral";
     }
+    if (accountHealthCount) {
+      accountHealthCount.textContent = `${items.length} 个账号`;
+    }
     if (items.length === 0) {
       accountHealthList.append(
         element("p", "health-empty-state", "当前没有可检查的账号。"),
@@ -1207,6 +1211,9 @@
       if (accountHealthState) {
         accountHealthState.textContent = "读取失败";
         accountHealthState.className = "badge badge-red";
+      }
+      if (accountHealthCount) {
+        accountHealthCount.textContent = "读取失败";
       }
       accountHealthList?.replaceChildren();
       showNotice(accountHealthError, `账号健康状态暂时不可用：${error.message}`, true);

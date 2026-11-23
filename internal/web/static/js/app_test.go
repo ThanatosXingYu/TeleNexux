@@ -323,6 +323,9 @@ func TestAccountHealthMatrixStylesStayResponsive(t *testing.T) {
 	}
 	styles := string(content)
 	for _, expected := range []string{
+		".account-health-summary {",
+		"list-style: none;",
+		".account-health-card[open] .account-health-summary::after {",
 		".account-health-row {",
 		"grid-template-columns: minmax(190px, 0.8fr) minmax(0, 2.6fr);",
 		".account-health-capabilities {",
@@ -345,10 +348,12 @@ func TestAccountHealthMatrixStylesStayResponsive(t *testing.T) {
 		t.Fatal("app.css does not define the mobile account breakpoint")
 	}
 	mobileRules := styles[mobileStart:]
-	if !strings.Contains(mobileRules, ".account-health-row {\n    display: grid;\n    grid-template-columns: minmax(0, 1fr);") ||
+	if !strings.Contains(mobileRules, ".account-health-summary {\n    align-items: flex-start;") ||
+		!strings.Contains(mobileRules, ".account-health-summary small {\n    overflow-wrap: anywhere;") ||
+		!strings.Contains(mobileRules, ".account-health-row {\n    display: grid;\n    grid-template-columns: minmax(0, 1fr);") ||
 		!strings.Contains(mobileRules, ".account-health-capabilities {\n    display: grid;\n    grid-template-columns: minmax(0, 1fr);") ||
 		!strings.Contains(mobileRules, "grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));") {
-		t.Error("account health matrix must switch to a single-column row layout below 767px")
+		t.Error("account health summary and matrix must adapt without overflow below 767px")
 	}
 }
 
