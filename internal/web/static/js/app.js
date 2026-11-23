@@ -602,8 +602,7 @@
     "[data-account-uncollectable-count]",
   )];
   const accountHealthCard = document.querySelector("[data-account-health-card]");
-  const accountHealthBody = document.querySelector("[data-account-health-body]");
-  const accountHealthMobile = document.querySelector("[data-account-health-mobile]");
+  const accountHealthList = document.querySelector("[data-account-health-list]");
   const accountHealthState = document.querySelector("[data-account-health-state]");
   const accountHealthError = document.querySelector("[data-account-health-error]");
   const accountToast = document.querySelector("[data-account-toast]");
@@ -1033,16 +1032,18 @@
     unavailable: "不可用",
     not_applicable: "不适用",
   };
-  const accountCapabilityColumns = [
-    ["authorization", "授权"],
-    ["verification", "最近校验"],
-    ["connectivity", "连接"],
+  const accountHealthCoreCapabilities = [
     ["realtime", "监听"],
     ["proxy", "代理"],
     ["collection", "采集"],
-    ["indexing", "索引"],
     ["notifications", "通知"],
     ["search_index", "搜索索引"],
+  ];
+  const accountHealthSupportCapabilities = [
+    ["authorization", "授权"],
+    ["verification", "最近校验"],
+    ["connectivity", "连接"],
+    ["indexing", "索引"],
   ];
 
   const setHealthCounts = (items = []) => {
@@ -1085,36 +1086,51 @@
     const wrapper = document.createElement("div");
     wrapper.className = "health-capability";
     const status = capability?.status || "not_applicable";
-    wrapper.append(
-      element(
-        "span",
-        `health-indicator is-${status}`,
-        accountCapabilityLabels[status] || "未知",
-      ),
-    );
+    const heading = document.createElement("div");
+    heading.className = "health-capability-heading";
+    heading.append(element(
+      "span",
+      `health-indicator is-${status}`,
+      accountCapabilityLabels[status] || "未知",
+    ));
     if (capability?.reason) {
-      const reason = element("small", "", capability.reason);
-      reason.title = capability.reason;
-      wrapper.append(reason);
+      heading.append(element("small", "health-reason", capability.reason));
     }
+    wrapper.append(heading);
     if (capability?.checked_at) {
-      const checked = element(
+      wrapper.append(element(
         "small",
         "health-checked-at",
-        `校验时间 ${formatAccountDate(capability.checked_at)}`,
-      );
-      checked.title = capability.checked_at;
-      wrapper.append(checked);
+        `校验于 ${formatAccountDate(capability.checked_at)}`,
+      ));
     }
     return wrapper;
   };
 
+  const createHealthCapabilityGroup = (capabilities, healthCapabilities, label) => {
+    const group = document.createElement("section");
+    group.className = "account-health-capability-group";
+    group.append(element("h3", "", label));
+    const grid = document.createElement("div");
+    grid.className = "account-health-capability-grid";
+    capabilities.forEach(([key, capabilityLabel]) => {
+      const item = document.createElement("div");
+      item.className = "account-health-capability-item";
+      item.append(
+        element("span", "account-health-capability-label", capabilityLabel),
+        createCapabilityCell(healthCapabilities[key]),
+      );
+      grid.append(item);
+    });
+    group.append(grid);
+    return group;
+  };
+
   const renderAccountHealth = (items = []) => {
-    if (!accountHealthCard || !accountHealthBody || !accountHealthMobile) {
+    if (!accountHealthCard || !accountHealthList) {
       return;
     }
-    accountHealthBody.replaceChildren();
-    accountHealthMobile.replaceChildren();
+    accountHealthList.replaceChildren();
     accountHealthCard.removeAttribute("hidden");
     showNotice(accountHealthError, "");
     setHealthCounts(items);
@@ -1125,12 +1141,9 @@
       accountHealthState.className = "badge badge-neutral";
     }
     if (items.length === 0) {
-      const row = document.createElement("tr");
-      const cell = tableCell("当前没有可检查的账号。");
-      cell.colSpan = 11;
-      cell.className = "health-empty-cell";
-      row.append(cell);
-      accountHealthBody.append(row);
+      accountHealthList.append(
+        element("p", "health-empty-state", "当前没有可检查的账号。"),
+      );
       return;
     }
     const accountByID = new Map(allAccounts.map((item) => [Number(item.id), item]));
@@ -1143,6 +1156,9 @@
         element("strong", "", accountName),
         element("small", "", `Telegram ID ${health.account_id}`),
       );
+      if (account.phone_number) {
+        identity.append(element("small", "", formatPhone(account.phone_number)));
+      }
 
       const conclusion = createHealthBadge(
         health.conclusion === "collectable"
@@ -1152,31 +1168,27 @@
         health.reason || "",
       );
 
-      const row = document.createElement("tr");
-      row.append(tableCell(identity), tableCell(conclusion));
-      accountCapabilityColumns.forEach(([key]) => {
-        row.append(tableCell(createCapabilityCell(health.capabilities?.[key])));
-      });
-      accountHealthBody.append(row);
-
-      const card = document.createElement("article");
-      card.className = "account-health-mobile-card";
-      const header = document.createElement("div");
-      header.className = "account-health-mobile-header";
-      header.append(identity.cloneNode(true), conclusion);
-      const grid = document.createElement("dl");
-      grid.className = "account-health-mobile-grid";
-      accountCapabilityColumns.forEach(([key, label]) => {
-        const item = document.createElement("div");
-        item.append(
-          element("dt", "", label),
-          element("dd", "", ""),
-        );
-        item.lastElementChild.append(createCapabilityCell(health.capabilities?.[key]));
-        grid.append(item);
-      });
-      card.append(header, grid);
-      accountHealthMobile.append(card);
+      const row = document.createElement("article");
+      row.className = "account-health-row";
+      const overview = document.createElement("div");
+      overview.className = "account-health-overview";
+      overview.append(identity, conclusion);
+      const capabilities = document.createElement("div");
+      capabilities.className = "account-health-capabilities";
+      capabilities.append(
+        createHealthCapabilityGroup(
+          accountHealthCoreCapabilities,
+          health.capabilities || {},
+          "核心采集能力",
+        ),
+        createHealthCapabilityGroup(
+          accountHealthSupportCapabilities,
+          health.capabilities || {},
+          "授权与索引",
+        ),
+      );
+      row.append(overview, capabilities);
+      accountHealthList.append(row);
     });
   };
 
@@ -1196,8 +1208,7 @@
         accountHealthState.textContent = "读取失败";
         accountHealthState.className = "badge badge-red";
       }
-      accountHealthBody?.replaceChildren();
-      accountHealthMobile?.replaceChildren();
+      accountHealthList?.replaceChildren();
       showNotice(accountHealthError, `账号健康状态暂时不可用：${error.message}`, true);
     }
   };

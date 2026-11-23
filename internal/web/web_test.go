@@ -93,12 +93,11 @@ func TestBusinessPagesExposeRealDataControls(t *testing.T) {
 		"/accounts/groups": {"data-groups-grid", "data-group-form"},
 		"/accounts": {
 			"data-account-health-card",
-			"data-account-health-body",
-			"data-account-health-mobile",
+			"data-account-health-list",
 			"data-account-collectable-count",
 			"data-account-degraded-count",
 			"data-account-uncollectable-count",
-			"<th>监听</th>",
+			"account-health-legend",
 		},
 		"/monitor": {
 			"data-monitor-rules-body",
