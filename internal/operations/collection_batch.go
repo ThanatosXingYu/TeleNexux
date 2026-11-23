@@ -332,6 +332,14 @@ func buildCollectionTimeline(
 		Code: "listener", Label: "实时连接（当前）", State: connectionState,
 		At: listener.LastConnectedAt, Detail: connectionDetail, Recorded: true,
 	})
+	readState := AccountCapabilityHealthy
+	readDetail := fmt.Sprintf("读取 %d 条；checkpoint %d → %d",
+		detail.FetchedCount, detail.CheckpointBefore, detail.CheckpointAfter)
+	if detail.Status == "failed" || detail.Status == "failure_window" || detail.Error != "" {
+		readState = AccountCapabilityUnavailable
+		readDetail = fmt.Sprintf("读取未完成；checkpoint 保持 %d，未前移",
+			detail.CheckpointBefore)
+	}
 	items = append(items,
 		CollectionTimelineEvent{
 			Code: "batch_started", Label: "批次开始", State: AccountCapabilityHealthy,
@@ -339,11 +347,8 @@ func buildCollectionTimeline(
 			Recorded: true,
 		},
 		CollectionTimelineEvent{
-			Code: "read_range", Label: "读取范围", State: AccountCapabilityHealthy,
-			At: &detail.FinishedAt,
-			Detail: fmt.Sprintf("读取 %d 条；checkpoint %d → %d",
-				detail.FetchedCount, detail.CheckpointBefore, detail.CheckpointAfter),
-			Recorded: true,
+			Code: "read_range", Label: "读取范围", State: readState,
+			At: &detail.FinishedAt, Detail: readDetail, Recorded: true,
 		},
 	)
 	if detail.AttemptCount > 1 || detail.Error != "" {

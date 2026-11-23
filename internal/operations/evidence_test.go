@@ -568,13 +568,22 @@ WHERE alert_id = ?`,
 		t.Fatalf("failed batch checkpoint/error = %+v", failed)
 	}
 	foundFailure := false
+	foundReadFailure := false
 	for _, event := range failed.Timeline {
 		if event.Code == "checkpoint" && event.State == AccountCapabilityUnavailable {
 			foundFailure = true
 		}
+		if event.Code == "read_range" &&
+			event.State == AccountCapabilityUnavailable &&
+			strings.Contains(event.Detail, "读取未完成") {
+			foundReadFailure = true
+		}
 	}
 	if !foundFailure {
 		t.Fatalf("failed batch timeline did not block checkpoint: %+v", failed.Timeline)
+	}
+	if !foundReadFailure {
+		t.Fatalf("failed batch timeline marked the read stage as complete: %+v", failed.Timeline)
 	}
 }
 
