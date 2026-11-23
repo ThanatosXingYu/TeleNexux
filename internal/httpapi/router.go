@@ -201,6 +201,12 @@ type OperationsService interface {
 	ListRuleVersions(ctx context.Context, id int64) ([]operations.RuleVersion, error)
 	PreviewRule(ctx context.Context, input operations.RulePreviewInput) (operations.RulePreview, error)
 	ListNotificationChannels(ctx context.Context) ([]operations.NotificationChannel, error)
+	NotificationCenter(ctx context.Context) (operations.NotificationCenter, error)
+	RetryFailedNotificationDelivery(
+		ctx context.Context,
+		id int64,
+		actor string,
+	) (operations.NotificationCenterDelivery, error)
 	CreateWebhookChannel(
 		ctx context.Context,
 		name string,
@@ -392,6 +398,10 @@ func (a *API) Handler() http.Handler {
 		a.requireAPIPermission(auth.PermissionMonitorWrite, a.deleteMonitorRule))
 	mux.HandleFunc("GET /api/v1/monitor/channels",
 		a.requireAPIPermission(auth.PermissionMonitorRead, a.listNotificationChannels))
+	mux.HandleFunc("GET /api/v1/monitor/notifications",
+		a.requireAPIPermission(auth.PermissionMonitorRead, a.getNotificationCenter))
+	mux.HandleFunc("POST /api/v1/monitor/notifications/{id}/retry",
+		a.requireAPIPermission(auth.PermissionMonitorOperate, a.retryFailedNotification))
 	mux.HandleFunc("POST /api/v1/monitor/channels",
 		a.requireAPIPermission(auth.PermissionMonitorWrite, a.createNotificationChannel))
 	mux.HandleFunc("DELETE /api/v1/monitor/channels/{id}",
@@ -704,6 +714,49 @@ func (a *API) listNotificationChannels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (a *API) getNotificationCenter(w http.ResponseWriter, r *http.Request) {
+	if !a.prepareOperations(w) {
+		return
+	}
+	center, err := a.operations.NotificationCenter(r.Context())
+	if err != nil {
+		a.logger.Error("read notification center", "error", err)
+		writeError(w, http.StatusInternalServerError, "notification_center_failed",
+			"无法读取通知中心状态")
+		return
+	}
+	writeJSON(w, http.StatusOK, center)
+}
+
+func (a *API) retryFailedNotification(w http.ResponseWriter, r *http.Request) {
+	if !a.prepareOperations(w) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	item, err := a.operations.RetryFailedNotificationDelivery(
+		r.Context(),
+		id,
+		currentActor(r),
+	)
+	switch {
+	case errors.Is(err, operations.ErrNotFound):
+		writeError(w, http.StatusNotFound, "notification_delivery_not_found",
+			"通知投递记录不存在")
+	case errors.Is(err, operations.ErrNotificationDeliveryNotRetryable):
+		writeError(w, http.StatusConflict, "notification_delivery_not_retryable",
+			"只有最终失败的通知投递可以重新排队")
+	case err != nil:
+		a.logger.Error("retry failed notification delivery", "delivery_id", id, "error", err)
+		writeError(w, http.StatusInternalServerError, "notification_retry_failed",
+			"无法重新排队通知投递")
+	default:
+		writeJSON(w, http.StatusAccepted, item)
+	}
 }
 
 func (a *API) createNotificationChannel(w http.ResponseWriter, r *http.Request) {
@@ -3811,6 +3864,10 @@ func auditResource(r *http.Request) (string, string) {
 	if alertID := r.PathValue("id"); alertID != "" &&
 		strings.Contains(pattern, "/monitor/alerts/") {
 		return "monitor_alert", alertID
+	}
+	if deliveryID := r.PathValue("id"); deliveryID != "" &&
+		strings.Contains(pattern, "/monitor/notifications/") {
+		return "notification_delivery", deliveryID
 	}
 	if groupID := r.PathValue("id"); groupID != "" &&
 		strings.Contains(pattern, "/groups/") {

@@ -386,6 +386,98 @@ func TestMonitorSummaryReportsNotificationDeliveryBacklog(t *testing.T) {
 	}
 }
 
+func TestNotificationCenterExposesFailedDeliveryAndManualRetry(t *testing.T) {
+	ctx := context.Background()
+	service := newTestService(t)
+	now := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+	channel, err := service.CreateWebhookChannel(
+		ctx,
+		"Retryable webhook",
+		"https://hooks.example.test/retryable",
+		"",
+	)
+	if err != nil {
+		t.Fatalf("CreateWebhookChannel() error = %v", err)
+	}
+	if _, err := service.CreateRuleWithChannel(
+		ctx,
+		"Retryable alerts",
+		7,
+		"chat",
+		42,
+		"Ops",
+		channel.ID,
+		nil,
+	); err != nil {
+		t.Fatalf("CreateRuleWithChannel() error = %v", err)
+	}
+	if _, _, err := service.IngestMessages(ctx, []MessageRecord{{
+		AccountID: 7,
+		PeerType:  "chat",
+		PeerID:    42,
+		PeerTitle: "Ops",
+		MessageID: 501,
+		Text:      "message",
+		SentAt:    now,
+	}}); err != nil {
+		t.Fatalf("IngestMessages() error = %v", err)
+	}
+	if _, err := service.db.ExecContext(ctx, `
+UPDATE notification_deliveries SET attempt_count = ? WHERE state = 'queued'`,
+		notificationMaxAttempts,
+	); err != nil {
+		t.Fatalf("set delivery attempts: %v", err)
+	}
+	delivery, found, err := service.ClaimNotificationDelivery(ctx)
+	if err != nil || !found {
+		t.Fatalf("ClaimNotificationDelivery() = %+v, %v, %v", delivery, found, err)
+	}
+	if state, _, err := service.RetryNotificationDelivery(
+		ctx,
+		delivery.ID,
+		delivery.AttemptCount,
+		"permanent failure",
+	); err != nil || state != "failed" {
+		t.Fatalf("RetryNotificationDelivery() = %q, %v", state, err)
+	}
+
+	center, err := service.NotificationCenter(ctx)
+	if err != nil {
+		t.Fatalf("NotificationCenter() error = %v", err)
+	}
+	if center.Summary.FailedDeliveries != 1 || center.SilenceModeled || !center.InAppAvailable {
+		t.Fatalf("NotificationCenter() summary = %+v", center)
+	}
+	if len(center.Items) != 1 || center.Items[0].ID != delivery.ID ||
+		center.Items[0].State != "failed" || !center.Items[0].Retryable {
+		t.Fatalf("NotificationCenter() items = %+v", center.Items)
+	}
+
+	queued, err := service.RetryFailedNotificationDelivery(ctx, delivery.ID, "operator")
+	if err != nil {
+		t.Fatalf("RetryFailedNotificationDelivery() error = %v", err)
+	}
+	if queued.State != "queued" || queued.AttemptCount != delivery.AttemptCount {
+		t.Fatalf("RetryFailedNotificationDelivery() = %+v", queued)
+	}
+	if _, err := service.RetryFailedNotificationDelivery(
+		ctx,
+		delivery.ID,
+		"operator",
+	); !errors.Is(err, ErrNotificationDeliveryNotRetryable) {
+		t.Fatalf("duplicate RetryFailedNotificationDelivery() error = %v", err)
+	}
+	var eventCount int
+	if err := service.db.QueryRowContext(ctx, `
+SELECT COUNT(1) FROM monitor_alert_events
+WHERE alert_id = ? AND action = 'noted' AND actor = 'operator'`,
+		delivery.AlertID,
+	).Scan(&eventCount); err != nil || eventCount != 1 {
+		t.Fatalf("manual retry audit event count = %d, error = %v", eventCount, err)
+	}
+}
+
 func TestWebhookChannelRejectsUnsafeInput(t *testing.T) {
 	service := newTestService(t)
 	if _, err := service.CreateWebhookChannel(

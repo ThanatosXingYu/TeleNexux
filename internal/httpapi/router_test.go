@@ -2763,6 +2763,70 @@ func TestMonitorNotificationChannelAPI(t *testing.T) {
 	}
 }
 
+func TestNotificationCenterAPIExposesFailedDelivery(t *testing.T) {
+	ctx := context.Background()
+	service, err := operations.Open(ctx, filepath.Join(t.TempDir(), "notification-center.db"))
+	if err != nil {
+		t.Fatalf("operations.Open() error = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := service.Close(); err != nil {
+			t.Errorf("operations.Close() error = %v", err)
+		}
+	})
+	now := time.Now().UTC()
+	channel, err := service.CreateWebhookChannel(
+		ctx,
+		"API retry webhook",
+		"https://hooks.example.test/api-retry",
+		"",
+	)
+	if err != nil {
+		t.Fatalf("CreateWebhookChannel() error = %v", err)
+	}
+	if _, err := service.CreateRuleWithChannel(
+		ctx,
+		"API retry alerts",
+		7,
+		"chat",
+		42,
+		"Ops",
+		channel.ID,
+		nil,
+	); err != nil {
+		t.Fatalf("CreateRuleWithChannel() error = %v", err)
+	}
+	if _, _, err := service.IngestMessages(ctx, []operations.MessageRecord{{
+		AccountID: 7,
+		PeerType:  "chat",
+		PeerID:    42,
+		PeerTitle: "Ops",
+		MessageID: 601,
+		Text:      "message",
+		SentAt:    now,
+	}}); err != nil {
+		t.Fatalf("IngestMessages() error = %v", err)
+	}
+	handler := newTestHandlerWithOperations(&fakeAccountService{}, nil, service)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/monitor/notifications",
+		nil,
+	))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("notification center status = %d; body: %s", recorder.Code, recorder.Body.String())
+	}
+	var center operations.NotificationCenter
+	if err := json.NewDecoder(recorder.Body).Decode(&center); err != nil {
+		t.Fatalf("decode notification center: %v", err)
+	}
+	if center.Summary.QueuedDeliveries != 1 || len(center.Items) != 1 ||
+		center.Items[0].State != "queued" || center.Items[0].Retryable {
+		t.Fatalf("notification center = %+v", center)
+	}
+}
+
 func TestMonitorAlertUpdateUsesAuthenticatedActor(t *testing.T) {
 	ctx := context.Background()
 	operationsService, err := operations.Open(

@@ -19,7 +19,10 @@ const (
 	notificationClaimLease  = 2 * time.Minute
 )
 
-var ErrNotificationClaimLost = errors.New("notification delivery claim was lost")
+var (
+	ErrNotificationClaimLost            = errors.New("notification delivery claim was lost")
+	ErrNotificationDeliveryNotRetryable = errors.New("notification delivery is not retryable")
+)
 
 type WebhookChannelConfig struct {
 	URL    string `json:"url"`
@@ -46,6 +49,250 @@ type NotificationDelivery struct {
 	MessagePreview string
 	Severity       string
 	AlertCreatedAt time.Time
+}
+
+type NotificationCenterDelivery struct {
+	ID             int64      `json:"id"`
+	AlertID        int64      `json:"alert_id"`
+	BatchID        string     `json:"batch_id,omitempty"`
+	ChannelID      int64      `json:"channel_id"`
+	ChannelName    string     `json:"channel_name"`
+	ChannelKind    string     `json:"channel_kind"`
+	State          string     `json:"state"`
+	AttemptCount   int        `json:"attempt_count"`
+	LastAttemptAt  *time.Time `json:"last_attempt_at,omitempty"`
+	NextAttemptAt  *time.Time `json:"next_attempt_at,omitempty"`
+	ErrorText      string     `json:"error_text,omitempty"`
+	AlertState     string     `json:"alert_state"`
+	Severity       string     `json:"severity"`
+	RuleName       string     `json:"rule_name"`
+	PeerTitle      string     `json:"peer_title,omitempty"`
+	AlertCreatedAt time.Time  `json:"alert_created_at"`
+	Retryable      bool       `json:"retryable"`
+}
+
+type NotificationCenterSummary struct {
+	PendingAlerts      int        `json:"pending_alerts"`
+	AcknowledgedAlerts int        `json:"acknowledged_alerts"`
+	QueuedDeliveries   int        `json:"queued_deliveries"`
+	FailedDeliveries   int        `json:"failed_deliveries"`
+	OldestQueuedAt     *time.Time `json:"oldest_queued_at,omitempty"`
+}
+
+type NotificationCenter struct {
+	GeneratedAt        time.Time                    `json:"generated_at"`
+	Summary            NotificationCenterSummary    `json:"summary"`
+	Items              []NotificationCenterDelivery `json:"items"`
+	InAppAvailable     bool                         `json:"in_app_available"`
+	SilenceModeled     bool                         `json:"silence_modeled"`
+	SilenceUnavailable string                       `json:"silence_unavailable_reason,omitempty"`
+}
+
+func (s *Service) NotificationCenter(ctx context.Context) (NotificationCenter, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return NotificationCenter{}, fmt.Errorf("begin notification center snapshot: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	result := NotificationCenter{
+		GeneratedAt:        s.now().UTC(),
+		Items:              make([]NotificationCenterDelivery, 0),
+		InAppAvailable:     true,
+		SilenceModeled:     false,
+		SilenceUnavailable: "当前规则与通知渠道模型尚未提供静默窗口",
+	}
+	if err := tx.QueryRowContext(ctx, `
+SELECT
+	COALESCE(SUM(CASE WHEN state = 'pending' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN state = 'acknowledged' THEN 1 ELSE 0 END), 0)
+FROM monitor_alerts`,
+	).Scan(&result.Summary.PendingAlerts, &result.Summary.AcknowledgedAlerts); err != nil {
+		return NotificationCenter{}, fmt.Errorf("summarize monitor alert center: %w", err)
+	}
+	var oldestQueued string
+	if err := tx.QueryRowContext(ctx, `
+SELECT
+	COALESCE(SUM(CASE WHEN state = 'queued' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END), 0),
+	COALESCE(MIN(CASE WHEN state = 'queued' THEN created_at END), '')
+FROM notification_deliveries`,
+	).Scan(
+		&result.Summary.QueuedDeliveries,
+		&result.Summary.FailedDeliveries,
+		&oldestQueued,
+	); err != nil {
+		return NotificationCenter{}, fmt.Errorf("summarize notification delivery center: %w", err)
+	}
+	result.Summary.OldestQueuedAt, err = optionalRFC3339(oldestQueued)
+	if err != nil {
+		return NotificationCenter{}, fmt.Errorf("parse oldest queued notification: %w", err)
+	}
+
+	rows, err := tx.QueryContext(ctx, `
+SELECT d.id, d.alert_id, d.batch_id, d.channel_id, nc.name, d.channel_kind,
+	d.state, d.attempt_count, d.last_attempt_at, d.next_attempt_at, d.error_text,
+	a.state, a.severity, a.created_at,
+	COALESCE(
+		(SELECT rv.name FROM monitor_rule_versions rv
+		 WHERE rv.rule_id = a.rule_id AND rv.version = a.rule_version),
+		COALESCE(r.name, '')
+	),
+	a.peer_title
+FROM notification_deliveries d
+JOIN notification_channels nc ON nc.id = d.channel_id
+JOIN monitor_alerts a ON a.id = d.alert_id
+LEFT JOIN monitor_rules r ON r.id = a.rule_id
+WHERE a.state IN ('pending', 'acknowledged') OR d.state IN ('queued', 'failed')
+ORDER BY
+	CASE d.state WHEN 'failed' THEN 0 ELSE 1 END,
+	CASE WHEN d.state = 'failed' THEN d.updated_at ELSE d.created_at END DESC,
+	d.id DESC
+LIMIT 50`)
+	if err != nil {
+		return NotificationCenter{}, fmt.Errorf("list notification center deliveries: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			item                         NotificationCenterDelivery
+			lastAttemptAt, nextAttemptAt string
+			alertCreatedAt               string
+		)
+		if err := rows.Scan(
+			&item.ID,
+			&item.AlertID,
+			&item.BatchID,
+			&item.ChannelID,
+			&item.ChannelName,
+			&item.ChannelKind,
+			&item.State,
+			&item.AttemptCount,
+			&lastAttemptAt,
+			&nextAttemptAt,
+			&item.ErrorText,
+			&item.AlertState,
+			&item.Severity,
+			&alertCreatedAt,
+			&item.RuleName,
+			&item.PeerTitle,
+		); err != nil {
+			return NotificationCenter{}, fmt.Errorf("scan notification center delivery: %w", err)
+		}
+		item.LastAttemptAt, err = optionalRFC3339(lastAttemptAt)
+		if err != nil {
+			return NotificationCenter{}, fmt.Errorf("parse notification center last attempt: %w", err)
+		}
+		item.NextAttemptAt, err = optionalRFC3339(nextAttemptAt)
+		if err != nil {
+			return NotificationCenter{}, fmt.Errorf("parse notification center next attempt: %w", err)
+		}
+		item.AlertCreatedAt, err = time.Parse(time.RFC3339Nano, alertCreatedAt)
+		if err != nil {
+			return NotificationCenter{}, fmt.Errorf("parse notification center alert time: %w", err)
+		}
+		item.Retryable = item.State == "failed"
+		result.Items = append(result.Items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return NotificationCenter{}, fmt.Errorf("iterate notification center deliveries: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return NotificationCenter{}, fmt.Errorf("commit notification center snapshot: %w", err)
+	}
+	return result, nil
+}
+
+func (s *Service) RetryFailedNotificationDelivery(
+	ctx context.Context,
+	id int64,
+	actor string,
+) (NotificationCenterDelivery, error) {
+	if id <= 0 {
+		return NotificationCenterDelivery{}, errors.New("notification delivery ID must be positive")
+	}
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		return NotificationCenterDelivery{}, errors.New("notification retry actor is required")
+	}
+	actor = truncate(actor, 64)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return NotificationCenterDelivery{}, fmt.Errorf("begin manual notification retry: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := s.now().UTC().Format(time.RFC3339Nano)
+	result, err := tx.ExecContext(ctx, `
+UPDATE notification_deliveries
+SET state = 'queued',
+	next_attempt_at = '',
+	error_text = '',
+	updated_at = ?
+WHERE id = ? AND state = 'failed'`,
+		now,
+		id,
+	)
+	if err != nil {
+		return NotificationCenterDelivery{}, fmt.Errorf("release failed notification delivery: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return NotificationCenterDelivery{}, fmt.Errorf("check manual notification retry: %w", err)
+	}
+	if affected == 0 {
+		var state string
+		err := tx.QueryRowContext(ctx, `
+SELECT state FROM notification_deliveries WHERE id = ?`, id).Scan(&state)
+		if errors.Is(err, sql.ErrNoRows) {
+			return NotificationCenterDelivery{}, ErrNotFound
+		}
+		if err != nil {
+			return NotificationCenterDelivery{}, fmt.Errorf("read notification retry state: %w", err)
+		}
+		return NotificationCenterDelivery{}, fmt.Errorf(
+			"%w: delivery state is %s",
+			ErrNotificationDeliveryNotRetryable,
+			state,
+		)
+	}
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO monitor_alert_events (
+	alert_id, action, actor, note, previous_state, next_state, created_at
+)
+SELECT d.alert_id, 'noted', ?, '通知投递已由操作员重新排队', monitor_alerts.state, monitor_alerts.state, ?
+FROM monitor_alerts
+JOIN notification_deliveries d ON d.alert_id = monitor_alerts.id
+WHERE d.id = ?`,
+		actor,
+		now,
+		id,
+	); err != nil {
+		return NotificationCenterDelivery{}, fmt.Errorf("record manual notification retry: %w", err)
+	}
+	var alertID int64
+	if err := tx.QueryRowContext(ctx, `
+SELECT alert_id FROM notification_deliveries WHERE id = ?`, id,
+	).Scan(&alertID); err != nil {
+		return NotificationCenterDelivery{}, fmt.Errorf("read notification retry alert: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return NotificationCenterDelivery{}, fmt.Errorf("commit manual notification retry: %w", err)
+	}
+	center, err := s.NotificationCenter(ctx)
+	if err != nil {
+		return NotificationCenterDelivery{}, err
+	}
+	for _, item := range center.Items {
+		if item.ID == id {
+			return item, nil
+		}
+	}
+	return NotificationCenterDelivery{
+		ID:        id,
+		AlertID:   alertID,
+		State:     "queued",
+		Retryable: false,
+	}, nil
 }
 
 func (s *Service) CreateWebhookChannel(
