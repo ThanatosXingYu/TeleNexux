@@ -324,7 +324,7 @@ func TestAccountHealthMatrixStylesStayResponsive(t *testing.T) {
 	styles := string(content)
 	for _, expected := range []string{
 		".account-health-table {",
-		"min-width: 1040px;",
+		"min-width: 1150px;",
 		".health-dot.is-healthy",
 		".health-badge.is-degraded",
 		".health-indicator.is-unavailable",

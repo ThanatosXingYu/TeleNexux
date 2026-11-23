@@ -56,12 +56,14 @@ type AccountListenerHealth struct {
 }
 
 type accountCollectionHealth struct {
-	lastError   string
-	failures    int
-	lastSuccess string
-	hasTarget   bool
-	backlog     bool
-	floodWait   bool
+	lastError        string
+	lastSuccess      string
+	targetCount      int
+	failedTargets    int
+	neverSucceeded   int
+	backlogTargets   int
+	floodWaitTargets int
+	hasTarget        bool
 }
 
 func (s *Service) ListAccountHealth(
@@ -216,10 +218,14 @@ func (s *Service) listAccountCollectionHealth(
 ) (map[int64]accountCollectionHealth, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT target.account_id,
-	COALESCE(MAX(checkpoint.consecutive_failures), 0),
-	COALESCE(MAX(checkpoint.last_error), ''),
-	COALESCE(MAX(checkpoint.last_success_at), ''),
-	COALESCE(MAX(checkpoint.backlog_detected), 0)
+	COUNT(1),
+	COALESCE(SUM(CASE WHEN COALESCE(checkpoint.consecutive_failures, 0) > 0 THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN COALESCE(checkpoint.last_success_at, '') = '' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN COALESCE(checkpoint.backlog_detected, 0) <> 0 THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN LOWER(COALESCE(checkpoint.last_error, '')) LIKE '%rate limited%'
+		OR LOWER(COALESCE(checkpoint.last_error, '')) LIKE '%flood%' THEN 1 ELSE 0 END), 0),
+	COALESCE(MIN(NULLIF(checkpoint.last_error, '')), ''),
+	COALESCE(MIN(NULLIF(checkpoint.last_success_at, '')), '')
 FROM (
 	SELECT DISTINCT account_id, peer_type, peer_id
 	FROM monitor_rules
@@ -239,20 +245,20 @@ GROUP BY target.account_id`)
 		var (
 			accountID int64
 			item      accountCollectionHealth
-			backlog   int
 		)
 		if err := rows.Scan(
 			&accountID,
-			&item.failures,
+			&item.targetCount,
+			&item.failedTargets,
+			&item.neverSucceeded,
+			&item.backlogTargets,
+			&item.floodWaitTargets,
 			&item.lastError,
 			&item.lastSuccess,
-			&backlog,
 		); err != nil {
 			return nil, fmt.Errorf("scan account collection health: %w", err)
 		}
 		item.hasTarget = true
-		item.backlog = backlog != 0
-		item.floodWait = strings.Contains(strings.ToLower(item.lastError), "rate limited")
 		items[accountID] = item
 	}
 	if err := rows.Err(); err != nil {
@@ -514,20 +520,36 @@ func accountCollectionCapability(collection accountCollectionHealth) AccountCapa
 		}
 	}
 	checkedAt := parseCapabilityTime(collection.lastSuccess)
-	reason := "采集目标可推进 checkpoint"
+	reason := fmt.Sprintf("%d 个采集目标均可推进 checkpoint", collection.targetCount)
 	status := AccountCapabilityHealthy
-	if collection.floodWait {
+	if collection.failedTargets > 0 {
 		status = AccountCapabilityDegraded
-		reason = "Telegram FloodWait，等待退避重试"
-	} else if collection.failures > 0 {
+		reason = fmt.Sprintf(
+			"%d / %d 个采集目标连续失败",
+			collection.failedTargets,
+			collection.targetCount,
+		)
+	} else if collection.floodWaitTargets > 0 {
 		status = AccountCapabilityDegraded
-		reason = fmt.Sprintf("连续 %d 次采集失败", collection.failures)
-	} else if collection.lastSuccess == "" {
+		reason = fmt.Sprintf(
+			"%d / %d 个采集目标遇到 Telegram FloodWait",
+			collection.floodWaitTargets,
+			collection.targetCount,
+		)
+	} else if collection.neverSucceeded > 0 {
 		status = AccountCapabilityDegraded
-		reason = "采集目标尚未成功完成一次采集"
-	} else if collection.backlog {
+		reason = fmt.Sprintf(
+			"%d / %d 个采集目标尚未成功完成一次采集",
+			collection.neverSucceeded,
+			collection.targetCount,
+		)
+	} else if collection.backlogTargets > 0 {
 		status = AccountCapabilityDegraded
-		reason = "检测到历史消息积压"
+		reason = fmt.Sprintf(
+			"%d / %d 个采集目标检测到历史消息积压",
+			collection.backlogTargets,
+			collection.targetCount,
+		)
 	}
 	return AccountCapability{Status: status, Reason: reason, CheckedAt: checkedAt}
 }
@@ -560,18 +582,20 @@ func accountSearchIndexCapability(current AccountCapability) AccountCapability {
 }
 
 func accountHealthConclusion(capabilities AccountCapabilities) (string, string) {
-	checks := []AccountCapability{
+	collectionChecks := []AccountCapability{
 		capabilities.Connectivity,
 		capabilities.Authorization,
 		capabilities.Verification,
 		capabilities.Realtime,
-		capabilities.Indexing,
 		capabilities.Collection,
+	}
+	investigationChecks := []AccountCapability{
 		capabilities.Proxy,
+		capabilities.Indexing,
 		capabilities.Notifications,
 		capabilities.SearchIndex,
 	}
-	for _, capability := range checks {
+	for _, capability := range collectionChecks {
 		if capability.Status == AccountCapabilityUnavailable {
 			if capability.Reason != "" {
 				return AccountHealthUncollectable, capability.Reason
@@ -579,12 +603,20 @@ func accountHealthConclusion(capabilities AccountCapabilities) (string, string) 
 			return AccountHealthUncollectable, "存在不可用的必要能力"
 		}
 	}
-	for _, capability := range checks {
+	for _, capability := range collectionChecks {
 		if capability.Status == AccountCapabilityDegraded {
 			if capability.Reason != "" {
 				return AccountHealthDegraded, capability.Reason
 			}
 			return AccountHealthDegraded, "存在降级能力"
+		}
+	}
+	for _, capability := range investigationChecks {
+		if capability.Status == AccountCapabilityUnavailable || capability.Status == AccountCapabilityDegraded {
+			if capability.Reason != "" {
+				return AccountHealthDegraded, capability.Reason
+			}
+			return AccountHealthDegraded, "采集仍可用，但调查辅助能力尚未就绪"
 		}
 	}
 	return AccountHealthCollectable, "授权、采集、通知和索引均已就绪"

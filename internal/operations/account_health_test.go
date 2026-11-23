@@ -102,6 +102,11 @@ INSERT INTO monitor_checkpoints (
 	if healthy.Capabilities.Collection.Reason == "" {
 		t.Fatal("degraded collection should explain its cause")
 	}
+	if healthy.Capabilities.Collection.Reason != "1 / 2 个采集目标连续失败" ||
+		healthy.Capabilities.Collection.CheckedAt == nil ||
+		!healthy.Capabilities.Collection.CheckedAt.Equal(now.Add(-2*time.Minute)) {
+		t.Fatalf("account 7 collection explanation = %+v", healthy.Capabilities.Collection)
+	}
 	offline := byID[8]
 	if offline.Conclusion != AccountHealthUncollectable ||
 		offline.Capabilities.Authorization.Status != AccountCapabilityUnavailable ||
@@ -137,12 +142,87 @@ func TestAccountHealthConclusionPrioritizesUnavailableCapabilities(t *testing.T)
 		Authorization: AccountCapability{Status: AccountCapabilityHealthy},
 		Collection:    AccountCapability{Status: AccountCapabilityDegraded, Reason: "积压"},
 		Indexing:      AccountCapability{Status: AccountCapabilityHealthy},
+		Proxy:         AccountCapability{Status: AccountCapabilityHealthy},
+		Notifications: AccountCapability{Status: AccountCapabilityHealthy},
+		SearchIndex:   AccountCapability{Status: AccountCapabilityNotApplicable},
+	})
+	if conclusion != AccountHealthDegraded || reason != "积压" {
+		t.Fatalf("accountHealthConclusion() = %q, %q", conclusion, reason)
+	}
+}
+
+func TestAccountHealthConclusionTreatsProxyFailureAsInvestigationDegradation(t *testing.T) {
+	conclusion, reason := accountHealthConclusion(AccountCapabilities{
+		Authorization: AccountCapability{Status: AccountCapabilityHealthy},
+		Collection:    AccountCapability{Status: AccountCapabilityHealthy},
+		Indexing:      AccountCapability{Status: AccountCapabilityHealthy},
 		Proxy:         AccountCapability{Status: AccountCapabilityUnavailable, Reason: "代理不可达"},
 		Notifications: AccountCapability{Status: AccountCapabilityHealthy},
 		SearchIndex:   AccountCapability{Status: AccountCapabilityNotApplicable},
 	})
-	if conclusion != AccountHealthUncollectable || reason != "代理不可达" {
-		t.Fatalf("accountHealthConclusion() = %q, %q", conclusion, reason)
+	if conclusion != AccountHealthDegraded || reason != "代理不可达" {
+		t.Fatalf("proxy failure conclusion = %q, %q", conclusion, reason)
+	}
+}
+
+func TestAccountHealthConclusionKeepsDeliveryFailureFromBlockingCollection(t *testing.T) {
+	conclusion, reason := accountHealthConclusion(AccountCapabilities{
+		Authorization: AccountCapability{Status: AccountCapabilityHealthy},
+		Collection:    AccountCapability{Status: AccountCapabilityHealthy, Reason: "2 个采集目标均可推进 checkpoint"},
+		Indexing:      AccountCapability{Status: AccountCapabilityHealthy},
+		Proxy:         AccountCapability{Status: AccountCapabilityNotApplicable},
+		Notifications: AccountCapability{
+			Status: AccountCapabilityUnavailable,
+			Reason: "1 条通知投递最终失败",
+		},
+		SearchIndex: AccountCapability{Status: AccountCapabilityHealthy},
+	})
+	if conclusion != AccountHealthDegraded || reason != "1 条通知投递最终失败" {
+		t.Fatalf("delivery failure conclusion = %q, %q", conclusion, reason)
+	}
+}
+
+func TestAccountCollectionCapabilityReportsTargetCounts(t *testing.T) {
+	now := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
+	lastSuccess := now.Add(-time.Minute).Format(time.RFC3339Nano)
+	tests := []struct {
+		name       string
+		collection accountCollectionHealth
+		wantStatus string
+		wantReason string
+	}{
+		{
+			name: "flood wait",
+			collection: accountCollectionHealth{
+				hasTarget: true, targetCount: 3, floodWaitTargets: 1, lastSuccess: lastSuccess,
+			},
+			wantStatus: AccountCapabilityDegraded,
+			wantReason: "1 / 3 个采集目标遇到 Telegram FloodWait",
+		},
+		{
+			name: "never succeeded",
+			collection: accountCollectionHealth{
+				hasTarget: true, targetCount: 2, neverSucceeded: 1, lastSuccess: lastSuccess,
+			},
+			wantStatus: AccountCapabilityDegraded,
+			wantReason: "1 / 2 个采集目标尚未成功完成一次采集",
+		},
+		{
+			name: "backlog",
+			collection: accountCollectionHealth{
+				hasTarget: true, targetCount: 2, backlogTargets: 1, lastSuccess: lastSuccess,
+			},
+			wantStatus: AccountCapabilityDegraded,
+			wantReason: "1 / 2 个采集目标检测到历史消息积压",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			capability := accountCollectionCapability(test.collection)
+			if capability.Status != test.wantStatus || capability.Reason != test.wantReason {
+				t.Fatalf("accountCollectionCapability() = %+v", capability)
+			}
+		})
 	}
 }
 
