@@ -221,6 +221,50 @@
 
   const createEmptyCopy = (message) => element("p", "business-empty-copy", message);
 
+  const collectionStateLabel = (state) => ({
+    normal: "采集正常",
+    empty: "尚无采集",
+    partial: "部分完成",
+    failed: "采集失败",
+    gap: "采集缺口",
+  }[state] || "采集状态未知");
+
+  const listenerErrorCopy = (value) => {
+    const message = String(value || "").trim();
+    if (!message) {
+      return "—";
+    }
+    const normalized = message.toUpperCase();
+    if ([
+      "SESSION_REVOKED",
+      "SESSION_EXPIRED",
+      "SESSION_PASSWORD_NEEDED",
+      "AUTH_KEY_UNREGISTERED",
+      "AUTH_KEY_INVALID",
+      "AUTH_KEY_NOT_FOUND",
+      "AUTH_KEY_DUPLICATED",
+      "AUTH_BYTES_INVALID",
+      "USER_DEACTIVATED",
+    ].some((marker) => normalized.includes(marker))) {
+      return "授权已失效，实时监听未连接；轮询仍会补漏，请重新登录该账号。";
+    }
+    if (normalized.includes("FLOOD_WAIT") || normalized.includes("RATE LIMITED")) {
+      return "Telegram 暂时限流，实时监听未连接；轮询会按周期重试，请稍后查看。";
+    }
+    if ([
+      "TIMEOUT",
+      "DEADLINE EXCEEDED",
+      "CONNECTION",
+      "NETWORK",
+      "EOF",
+      "UNREACHABLE",
+      "DISCONNECTED",
+    ].some((marker) => normalized.includes(marker))) {
+      return "Telegram 连接暂时不可用；轮询仍会补漏，系统会自动重连。";
+    }
+    return "实时监听遇到异常；轮询仍会补漏，请稍后查看监控健康状态。";
+  };
+
   const renderChart = (container, items, emptyMessage) => {
     if (!container) {
       return;
@@ -302,7 +346,7 @@
           element(
             "span",
             "report-chart-gap",
-            item.collection_state === "empty" ? "尚无采集" : "采集缺口",
+            collectionStateLabel(item.collection_state),
           ),
         );
       }
@@ -987,7 +1031,7 @@
           } else if (Number(target.consecutive_failures) > 0) {
             items.push(queueItem(
               "采集连续失败",
-              `${target.peer_title || target.peer_id} · 账号 ${target.account_id} · ${target.last_error || `${target.consecutive_failures} 次失败`}`,
+              `${target.peer_title || target.peer_id} · 账号 ${target.account_id} · ${target.last_error ? "采集遇到异常，请查看监控健康状态" : `${target.consecutive_failures} 次失败`}`,
               "/monitor",
               "stat-orange",
               4,
@@ -1373,9 +1417,12 @@
     setText("[data-monitor-delivery-queued]", collection.queued_deliveries ?? "0");
     setText("[data-monitor-delivery-failed]", collection.failed_deliveries ?? "0");
     setText("[data-monitor-delivery-oldest]", formatDate(collection.oldest_queued_at));
-    setText("[data-monitor-error]", status?.last_error || "—");
+    setText(
+      "[data-monitor-error]",
+      status?.last_error ? "监控调度遇到异常，请查看下方健康详情。" : "—",
+    );
     if (status?.last_error) {
-      showNotice(notice, status.last_error, true);
+      showNotice(notice, "监控调度遇到异常；已完成的采集结果不受影响，请查看下方健康详情。", true);
     } else if (Number(collection.backlog_target_count) > 0) {
       showNotice(notice, "部分监控目标仍有历史消息积压，checkpoint 暂未推进。", true);
     } else if (Number(collection.flood_wait_target_count) > 0) {
@@ -1508,7 +1555,7 @@
         }
         appendCell(row, batch);
         appendCell(row, target.last_error
-          ? element("span", "badge badge-red", target.last_error)
+          ? element("span", "badge badge-red", "采集遇到异常")
           : "—");
         const actionCell = document.createElement("td");
         if (target.last_batch_id) {
@@ -1636,7 +1683,7 @@
             ? element("span", "badge badge-red", String(item.consecutive_failures))
             : element("span", "badge badge-blue", "0"),
         );
-        appendCell(row, item.last_error || "—");
+        appendCell(row, item.last_error ? "账号采集遇到异常" : "—");
         accountBody.append(row);
       });
       accountWrap?.toggleAttribute("hidden", accountStates.length === 0);
@@ -1679,7 +1726,7 @@
           `${Number(listener.disconnections) || 0} 次断开 · ${Number(listener.gap_recovery_count) || 0} 次补漏`,
         );
         appendCell(row, listener.last_event_at ? formatDate(listener.last_event_at) : "—");
-        appendCell(row, listener.last_error || "—");
+        appendCell(row, listenerErrorCopy(listener.last_error));
         listenerBody.append(row);
       });
       listenerWrap?.toggleAttribute("hidden", listeners.length === 0);
@@ -1727,7 +1774,7 @@
         ["索引快照", detail.index_detail || "未记录"],
         ["当前监听", edge.listener_connected
           ? "已连接；这是当前状态，不代表批次执行时点"
-          : edge.listener_error || "未连接；轮询补漏仍会继续"],
+          : listenerErrorCopy(edge.listener_error || "listener disconnected")],
         ["内容哈希", detail.payload_sha256 || "未记录"],
       ];
       batchFacts.replaceChildren(...facts.map(([label, value]) => {

@@ -2,6 +2,7 @@ package static
 
 import (
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -131,6 +132,8 @@ func TestBusinessScriptUsesAuthenticatedAPIs(t *testing.T) {
 		`renderReportComparison`,
 		`renderCollectionIntegrity`,
 		`collectionStateBadge`,
+		`collectionStateLabel`,
+		`listenerErrorCopy`,
 		`empty: "尚无采集"`,
 		`本周期尚无采集依据`,
 		`所选时间范围内没有采集批次`,
@@ -179,5 +182,52 @@ func TestBusinessScriptUsesAuthenticatedAPIs(t *testing.T) {
 		if strings.Contains(script, forbidden) {
 			t.Errorf("business.js must not use %q", forbidden)
 		}
+	}
+}
+
+func TestBusinessReportAndListenerStateCopy(t *testing.T) {
+	content, err := os.ReadFile("business.js")
+	if err != nil {
+		t.Fatalf("read business.js: %v", err)
+	}
+	script := string(content)
+	collectionStart := strings.Index(script, "  const collectionStateLabel = (state) => ({")
+	listenerStart := strings.Index(script, "  const listenerErrorCopy = (value) => {")
+	renderChartStart := strings.Index(script, "  const renderChart = (container, items, emptyMessage) => {")
+	if collectionStart < 0 || listenerStart <= collectionStart || renderChartStart <= listenerStart {
+		t.Fatal("business state copy helpers are missing")
+	}
+	functions := script[collectionStart:listenerStart] + script[listenerStart:renderChartStart]
+
+	testScript := `
+const assert = require("node:assert/strict");
+` + functions + `
+assert.equal(collectionStateLabel("normal"), "采集正常");
+assert.equal(collectionStateLabel("partial"), "部分完成");
+assert.equal(collectionStateLabel("failed"), "采集失败");
+assert.equal(collectionStateLabel("gap"), "采集缺口");
+assert.equal(collectionStateLabel("empty"), "尚无采集");
+assert.equal(collectionStateLabel("unexpected"), "采集状态未知");
+
+assert.match(
+  listenerErrorCopy("callback: rpcDoRequest: rpc error code 401: SESSION_REVOKED"),
+  /授权已失效.*重新登录/,
+);
+assert.match(listenerErrorCopy("rpc error 420: FLOOD_WAIT_17"), /限流.*重试/);
+assert.match(listenerErrorCopy("read tcp: connection reset"), /连接暂时不可用.*重连/);
+assert.equal(
+  listenerErrorCopy("private diagnostic detail"),
+  "实时监听遇到异常；轮询仍会补漏，请稍后查看监控健康状态。",
+);
+assert.equal(listenerErrorCopy(""), "—");
+assert.match(
+  listenerErrorCopy("listener disconnected"),
+  /连接暂时不可用.*自动重连/,
+);
+`
+	cmd := exec.Command("node", "-e", testScript)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("business.js state copy behavior failed: %v\n%s", err, output)
 	}
 }
