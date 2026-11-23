@@ -767,6 +767,75 @@ func TestManagementAPIsRequireAuthentication(t *testing.T) {
 	}
 }
 
+func TestOperationAuditFiltersUseValidatedParameters(t *testing.T) {
+	ctx := context.Background()
+	operationsService, err := operations.Open(ctx, filepath.Join(t.TempDir(), "audit-filters.db"))
+	if err != nil {
+		t.Fatalf("operations.Open() error = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := operationsService.Close(); err != nil {
+			t.Errorf("operations.Close() error = %v", err)
+		}
+	})
+	for _, input := range []operations.AuditEventInput{
+		{
+			RequestID:    "request-account",
+			Actor:        "alice",
+			Role:         auth.RoleOperator,
+			Method:       http.MethodPost,
+			Route:        "/api/v1/accounts",
+			ResourceType: "account",
+			ResourceID:   "42",
+			StatusCode:   http.StatusCreated,
+		},
+		{
+			RequestID:  "request-denied",
+			Actor:      "viewer",
+			Role:       auth.RoleViewer,
+			Method:     http.MethodGet,
+			Route:      "/api/v1/audit/events",
+			StatusCode: http.StatusForbidden,
+		},
+	} {
+		if err := operationsService.RecordAudit(ctx, input); err != nil {
+			t.Fatalf("RecordAudit() error = %v", err)
+		}
+	}
+	handler := newTestHandlerWithOperations(
+		&fakeAccountService{},
+		nil,
+		operationsService,
+	)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/audit/events?method=POST&resource_type=account&resource_id=42&outcome=success&limit=20",
+		nil,
+	))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", recorder.Code, recorder.Body.String())
+	}
+	var page operations.AuditPage
+	if err := json.NewDecoder(recorder.Body).Decode(&page); err != nil {
+		t.Fatalf("decode audit response: %v", err)
+	}
+	if len(page.Items) != 1 || page.Items[0].RequestID != "request-account" {
+		t.Fatalf("filtered audit items = %+v", page.Items)
+	}
+	for _, target := range []string{
+		"/api/v1/audit/events?outcome=unknown",
+		"/api/v1/audit/events?from=not-a-time",
+		"/api/v1/audit/events?from=2026-11-21T00%3A00%3A00Z&to=2026-11-20T00%3A00%3A00Z",
+	} {
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, target, nil))
+		if recorder.Code != http.StatusBadRequest {
+			t.Errorf("%s status = %d, want 400; body: %s", target, recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
 func TestManagementMutationsRequireCSRF(t *testing.T) {
 	manager, err := auth.NewTestManager("admin", "strong-password-123")
 	if err != nil {

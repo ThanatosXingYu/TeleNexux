@@ -38,9 +38,15 @@ type AuditEventInput struct {
 }
 
 type AuditFilter struct {
-	Actor  string
-	Limit  int
-	Offset int
+	Actor        string
+	Method       string
+	ResourceType string
+	ResourceID   string
+	Outcome      string
+	OccurredFrom time.Time
+	OccurredTo   time.Time
+	Limit        int
+	Offset       int
 }
 
 type AuditPage struct {
@@ -79,15 +85,55 @@ INSERT INTO audit_events (
 
 func (s *Service) ListAuditEvents(ctx context.Context, filter AuditFilter) (AuditPage, error) {
 	filter.Actor = strings.TrimSpace(filter.Actor)
+	filter.Method = strings.ToUpper(strings.TrimSpace(filter.Method))
+	filter.ResourceType = strings.TrimSpace(filter.ResourceType)
+	filter.ResourceID = strings.TrimSpace(filter.ResourceID)
+	filter.Outcome = strings.TrimSpace(filter.Outcome)
 	filter.Limit = normalizeLimit(filter.Limit, 50, 200)
 	if filter.Offset < 0 {
 		return AuditPage{}, errors.New("audit offset must not be negative")
 	}
-	condition := ""
-	args := make([]any, 0, 3)
+	if filter.Outcome != "" && filter.Outcome != "success" &&
+		filter.Outcome != "denied" && filter.Outcome != "failure" {
+		return AuditPage{}, errors.New("audit outcome is invalid")
+	}
+	if !filter.OccurredFrom.IsZero() && !filter.OccurredTo.IsZero() &&
+		filter.OccurredFrom.After(filter.OccurredTo) {
+		return AuditPage{}, errors.New("audit time range is invalid")
+	}
+	conditions := make([]string, 0, 7)
+	args := make([]any, 0, 9)
 	if filter.Actor != "" {
-		condition = " WHERE actor = ?"
+		conditions = append(conditions, "actor = ?")
 		args = append(args, truncate(filter.Actor, 64))
+	}
+	if filter.Method != "" {
+		conditions = append(conditions, "method = ?")
+		args = append(args, truncate(filter.Method, 16))
+	}
+	if filter.ResourceType != "" {
+		conditions = append(conditions, "resource_type = ?")
+		args = append(args, truncate(filter.ResourceType, 32))
+	}
+	if filter.ResourceID != "" {
+		conditions = append(conditions, "resource_id = ?")
+		args = append(args, truncate(filter.ResourceID, 64))
+	}
+	if filter.Outcome != "" {
+		conditions = append(conditions, "outcome = ?")
+		args = append(args, filter.Outcome)
+	}
+	if !filter.OccurredFrom.IsZero() {
+		conditions = append(conditions, "occurred_at >= ?")
+		args = append(args, filter.OccurredFrom.UTC().Format(time.RFC3339Nano))
+	}
+	if !filter.OccurredTo.IsZero() {
+		conditions = append(conditions, "occurred_at <= ?")
+		args = append(args, filter.OccurredTo.UTC().Format(time.RFC3339Nano))
+	}
+	condition := ""
+	if len(conditions) > 0 {
+		condition = " WHERE " + strings.Join(conditions, " AND ")
 	}
 	rows, err := s.db.QueryContext(ctx, `
 SELECT sequence, request_id, actor, role, method, route, resource_type,

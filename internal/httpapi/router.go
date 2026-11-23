@@ -594,9 +594,32 @@ func (a *API) listAuditEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	filter := operations.AuditFilter{
-		Actor: strings.TrimSpace(r.URL.Query().Get("actor")),
+		Actor:        strings.TrimSpace(r.URL.Query().Get("actor")),
+		Method:       strings.TrimSpace(r.URL.Query().Get("method")),
+		ResourceType: strings.TrimSpace(r.URL.Query().Get("resource_type")),
+		ResourceID:   strings.TrimSpace(r.URL.Query().Get("resource_id")),
+		Outcome:      strings.TrimSpace(r.URL.Query().Get("outcome")),
 	}
 	var err error
+	if raw := strings.TrimSpace(r.URL.Query().Get("from")); raw != "" {
+		filter.OccurredFrom, err = time.Parse(time.RFC3339, raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_from", "from must be an RFC3339 timestamp")
+			return
+		}
+	}
+	if raw := strings.TrimSpace(r.URL.Query().Get("to")); raw != "" {
+		filter.OccurredTo, err = time.Parse(time.RFC3339, raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_to", "to must be an RFC3339 timestamp")
+			return
+		}
+	}
+	if !filter.OccurredFrom.IsZero() && !filter.OccurredTo.IsZero() &&
+		filter.OccurredFrom.After(filter.OccurredTo) {
+		writeError(w, http.StatusBadRequest, "invalid_time_range", "from must not be after to")
+		return
+	}
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		filter.Limit, err = strconv.Atoi(raw)
 		if err != nil || filter.Limit < 1 || filter.Limit > 200 {
@@ -613,6 +636,10 @@ func (a *API) listAuditEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	page, err := a.operations.ListAuditEvents(r.Context(), filter)
 	if err != nil {
+		if strings.Contains(err.Error(), "outcome is invalid") {
+			writeError(w, http.StatusBadRequest, "invalid_outcome", "outcome must be success, denied or failure")
+			return
+		}
 		a.logger.Error("list operation audit", "error", err)
 		writeError(w, http.StatusInternalServerError, "audit_unavailable", "操作审计记录暂时不可用")
 		return
@@ -1662,7 +1689,7 @@ func (a *API) loginAdministrator(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &input) {
 		return
 	}
-	if len(input.Username) > 64 || len(input.Password) > 128 {
+	if len(input.Username) > 64 {
 		writeError(w, http.StatusUnauthorized, "invalid_login", "管理员账号或密码不正确")
 		return
 	}

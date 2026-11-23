@@ -88,3 +88,83 @@ func TestAuditEventRequiresIdentityAndClassifiesDeniedRequests(t *testing.T) {
 		t.Fatal("RecordAudit() accepted a missing actor")
 	}
 }
+
+func TestAuditEventsSupportInvestigationFilters(t *testing.T) {
+	ctx := context.Background()
+	service := newTestService(t)
+	base := time.Date(2026, 11, 20, 15, 0, 0, 0, time.UTC)
+	inputs := []AuditEventInput{
+		{
+			RequestID:    "account-read",
+			Actor:        "alice",
+			Role:         "operator",
+			Method:       "GET",
+			Route:        "/api/v1/accounts/42",
+			ResourceType: "account",
+			ResourceID:   "42",
+			StatusCode:   200,
+		},
+		{
+			RequestID:    "account-write",
+			Actor:        "bob",
+			Role:         "operator",
+			Method:       "POST",
+			Route:        "/api/v1/accounts",
+			ResourceType: "account",
+			ResourceID:   "43",
+			StatusCode:   202,
+		},
+		{
+			RequestID:    "audit-denied",
+			Actor:        "carol",
+			Role:         "viewer",
+			Method:       "GET",
+			Route:        "/api/v1/audit/events",
+			ResourceType: "api",
+			ResourceID:   "",
+			StatusCode:   403,
+		},
+	}
+	for index, input := range inputs {
+		service.now = func() time.Time { return base.Add(time.Duration(index) * time.Minute) }
+		if err := service.RecordAudit(ctx, input); err != nil {
+			t.Fatalf("RecordAudit() error = %v", err)
+		}
+	}
+	tests := []struct {
+		name   string
+		filter AuditFilter
+		want   string
+	}{
+		{
+			name: "account and outcome",
+			filter: AuditFilter{
+				ResourceType: "account",
+				Outcome:      "success",
+				Method:       "POST",
+			},
+			want: "account-write",
+		},
+		{
+			name:   "actor and time range",
+			filter: AuditFilter{Actor: "carol", OccurredFrom: base.Add(2 * time.Minute)},
+			want:   "audit-denied",
+		},
+		{
+			name:   "method",
+			filter: AuditFilter{Method: "GET", ResourceID: "42"},
+			want:   "account-read",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			page, err := service.ListAuditEvents(ctx, test.filter)
+			if err != nil {
+				t.Fatalf("ListAuditEvents() error = %v", err)
+			}
+			if len(page.Items) != 1 || page.Items[0].RequestID != test.want {
+				t.Fatalf("audit items = %+v, want %q", page.Items, test.want)
+			}
+		})
+	}
+}

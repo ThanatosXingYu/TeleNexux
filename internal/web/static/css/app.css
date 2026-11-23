@@ -2054,6 +2054,140 @@ a {
   border-top: 1px solid var(--border);
 }
 
+.audit-filter-form {
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+}
+
+.audit-page-card .card-header {
+  align-items: flex-start;
+}
+
+.audit-timeline {
+  display: grid;
+  gap: 0;
+  margin-top: 16px;
+}
+
+.audit-timeline-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 12px;
+  padding-bottom: 18px;
+}
+
+.audit-timeline-item:not(:last-child)::before {
+  position: absolute;
+  top: 16px;
+  bottom: -2px;
+  left: 7px;
+  width: 1px;
+  background: var(--border);
+  content: "";
+}
+
+.audit-timeline-marker {
+  position: relative;
+  z-index: 1;
+  width: 15px;
+  height: 15px;
+  margin-top: 4px;
+  border: 3px solid var(--surface);
+  border-radius: 50%;
+  background: #ff4d4f;
+  box-shadow: 0 0 0 1px #ffccc7;
+}
+
+.audit-timeline-item[data-outcome="success"] .audit-timeline-marker {
+  background: #52c41a;
+  box-shadow: 0 0 0 1px #b7eb8f;
+}
+
+.audit-timeline-item[data-outcome="denied"] .audit-timeline-marker {
+  background: #fa8c16;
+  box-shadow: 0 0 0 1px #ffd591;
+}
+
+.audit-timeline-copy {
+  min-width: 0;
+}
+
+.audit-timeline-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.audit-timeline-heading strong {
+  overflow-wrap: anywhere;
+}
+
+.audit-timeline-copy p,
+.audit-timeline-copy small {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.audit-timeline-copy p {
+  font-size: 13px;
+}
+
+.audit-timeline-copy small {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.audit-timeline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.audit-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0 0 18px;
+}
+
+.audit-detail-grid div {
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+.audit-detail-grid dt {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.audit-detail-grid dd {
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+.audit-detail-section h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.audit-redaction-note {
+  margin: 16px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+@media (max-width: 680px) {
+  .audit-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .business-compact-row {
   padding: 9px 8px;
   border-radius: 5px;

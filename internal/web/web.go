@@ -26,6 +26,7 @@ type pageData struct {
 	Navigation  []navGroup
 	Account     accountSummary
 	AccountID   int64
+	Permissions []string
 }
 
 type breadcrumb struct {
@@ -91,13 +92,15 @@ func (r *Renderer) Handler() http.Handler {
 	mux.HandleFunc("GET /accounts/{id}/web", r.accountWorkspace)
 	mux.HandleFunc("GET /accounts/{id}", r.accountDetail)
 	for _, page := range pages {
-		if page.Path == "/accounts" || page.Path == "/system" || page.Path == "/system/health" {
+		if page.Path == "/accounts" || page.Path == "/system" ||
+			page.Path == "/system/health" || page.Path == "/system/audit" {
 			continue
 		}
 		mux.HandleFunc("GET "+page.Path, r.businessPage(page))
 	}
 	mux.HandleFunc("GET /system", r.system)
 	mux.HandleFunc("GET /system/health", r.healthSettings)
+	mux.HandleFunc("GET /system/audit", r.auditSettings)
 	return secureHeaders(mux)
 }
 
@@ -207,6 +210,20 @@ func (r *Renderer) healthSettings(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+func (r *Renderer) auditSettings(w http.ResponseWriter, _ *http.Request) {
+	r.render(w, pageData{
+		Title:       "操作审计",
+		Section:     "操作审计",
+		Description: "按操作人、动作、资源、结果、账号和时间追踪管理操作",
+		ActivePath:  "/system/audit",
+		TabPath:     "/system/audit",
+		Page:        "system-audit",
+		Navigation:  navigation("/system/audit"),
+		Breadcrumbs: []breadcrumb{{Label: "工作台", Path: "/"}, {Label: "系统管理"}, {Label: "操作审计"}},
+		Account:     defaultAccount,
+	})
+}
+
 func (r *Renderer) businessPage(page pageDefinition) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		path := "/" + strings.TrimPrefix(req.URL.Path, "/")
@@ -241,6 +258,7 @@ var pages = []pageDefinition{
 	{Path: "/reports", Group: "data", Title: "数据报表", Page: "reports", Description: "查看账号活跃度和监控趋势"},
 	{Path: "/system", Group: "system", Title: "系统配置", Page: "system", Description: "配置运行环境、Telegram 凭据与服务参数"},
 	{Path: "/system/health", Group: "system", Title: "服务状态", Page: "system-health", Description: "查看 Go 服务与基础设施状态"},
+	{Path: "/system/audit", Group: "system", Title: "操作审计", Page: "system-audit", Description: "审查管理员和操作员的敏感操作"},
 }
 
 func navigation(activePath string) []navGroup {
@@ -277,11 +295,12 @@ func navigation(activePath string) []navGroup {
 		},
 		{
 			ID:    "system",
-			Label: "系统配置",
+			Label: "系统管理",
 			Icon:  "settings",
 			Items: []navItem{
 				{Label: "基础配置", Path: "/system"},
 				{Label: "服务状态", Path: "/system/health"},
+				{Label: "操作审计", Path: "/system/audit"},
 			},
 		},
 	}

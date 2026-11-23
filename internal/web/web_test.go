@@ -118,6 +118,13 @@ func TestBusinessPagesExposeRealDataControls(t *testing.T) {
 			"data-evidence-manifest-generate",
 			"data-evidence-manifest-sha",
 		},
+		"/system/audit": {
+			"data-audit-filter",
+			"data-audit-list",
+			"data-audit-detail-facts",
+			"data-audit-pagination",
+			"data-audit-permission",
+		},
 	}
 	for path, expected := range tests {
 		t.Run(path, func(t *testing.T) {
@@ -159,8 +166,8 @@ func TestLoginRendersWithoutAdminShell(t *testing.T) {
 	}
 	if strings.Contains(body, `minlength="8"`) ||
 		strings.Contains(body, "至少 8 位") ||
-		!strings.Contains(body, `maxlength="128"`) {
-		t.Error("login page must allow short local passwords with a 128-character limit")
+		strings.Contains(body, `maxlength="128"`) {
+		t.Error("login page must allow local passwords without a format limit")
 	}
 	if strings.Contains(body, `minlength="12"`) || strings.Contains(body, "至少 12 位") {
 		t.Error("login page still exposes the old 12-character password minimum")

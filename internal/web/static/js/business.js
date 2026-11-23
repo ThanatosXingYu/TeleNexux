@@ -274,6 +274,259 @@
     return row;
   };
 
+  const auditOutcome = (value) => ({
+    success: {label: "成功", className: "badge-green"},
+    denied: {label: "拒绝", className: "badge-orange"},
+    failure: {label: "失败", className: "badge-red"},
+  })[value] || {label: value || "未知", className: "badge-neutral"};
+
+  const auditResourceLabel = (type) => ({
+    account: "账号",
+    chat: "会话",
+    monitor_rule: "监控规则",
+    monitor_alert: "监控告警",
+    notification_delivery: "通知投递",
+    account_group: "账号分组",
+    legal_hold: "法律保留",
+    telegram_login: "Telegram 登录",
+    api: "其他接口",
+  })[type] || type || "接口";
+
+  const auditActionLabel = (method, route) => {
+    const value = String(route || "");
+    if (value.includes("/auth/login")) return "登录管理台";
+    if (value.includes("/auth/setup")) return "初始化管理员";
+    if (value.includes("/auth/logout")) return "退出登录";
+    if (value.includes("/audit/events")) return "读取操作审计";
+    if (value.includes("/monitor/notifications/") && value.includes("/retry")) return "重新投递通知";
+    if (value.includes("/monitor/alerts/") && value.includes("/resolve")) return "解决告警";
+    if (value.includes("/monitor/alerts/")) return "更新告警";
+    if (value.includes("/monitor/rules/") && method === "DELETE") return "删除监控规则";
+    if (value.includes("/monitor/rules/")) return "更新监控规则";
+    if (value.includes("/monitor/rules")) return "创建监控规则";
+    if (value.includes("/retention/legal-holds")) return "修改法律保留";
+    if (value.includes("/retention")) return "修改留存策略";
+    if (value.includes("/messages") && value.includes("/delete")) return "删除消息";
+    if (value.includes("/messages") && value.includes("/forward")) return "转发消息";
+    if (value.includes("/messages")) return "操作消息";
+    if (value.includes("/accounts") && method === "DELETE") return "删除账号";
+    if (value.includes("/accounts") && method === "POST") return "添加或登录账号";
+    if (value.includes("/accounts") && method === "PATCH") return "修改账号";
+    if (value.includes("/accounts") && value.includes("/verify")) return "校验账号";
+    if (value.includes("/groups")) return method === "GET" ? "读取账号分组" : "修改账号分组";
+    if (value.includes("/settings")) return "修改系统配置";
+    if (value.includes("/auth/users")) return "管理本地用户";
+    return {
+      GET: "读取数据",
+      POST: "执行操作",
+      PUT: "更新资源",
+      PATCH: "修改资源",
+      DELETE: "删除资源",
+    }[method] || method || "请求";
+  };
+
+  const auditResourceLink = (item) => {
+    const type = item.resource_type || "";
+    const id = String(item.resource_id || "");
+    if (!id) {
+      return null;
+    }
+    const link = element("a", "text-link");
+    if (type === "account") {
+      link.href = `/accounts/${encodeURIComponent(id)}`;
+      link.textContent = `打开账号 ${id}`;
+    } else if (type === "chat") {
+      const [accountID] = id.split("/");
+      if (!accountID) return null;
+      link.href = `/accounts/${encodeURIComponent(accountID)}/web`;
+      link.textContent = `打开会话账号 ${accountID}`;
+    } else if (type === "monitor_alert") {
+      link.href = "/monitor/alerts";
+      link.textContent = "打开告警记录";
+    } else if (type === "monitor_rule") {
+      link.href = "/monitor/tasks";
+      link.textContent = "打开监控任务";
+    } else if (type === "notification_delivery") {
+      link.href = "/monitor/alerts?state=pending&delivery=failed";
+      link.textContent = "查看通知投递";
+    } else if (type === "account_group") {
+      link.href = "/accounts/groups";
+      link.textContent = "打开账号分组";
+    }
+    return link;
+  };
+
+  const initAudit = () => {
+    const root = document.querySelector("[data-audit-filter]");
+    if (!root) {
+      return;
+    }
+    const list = document.querySelector("[data-audit-list]");
+    const empty = document.querySelector("[data-audit-empty]");
+    const error = document.querySelector("[data-audit-error]");
+    const permission = document.querySelector("[data-audit-permission]");
+    const summary = document.querySelector("[data-audit-summary]");
+    const pagination = document.querySelector("[data-audit-pagination]");
+    const pageLabel = document.querySelector("[data-audit-page]");
+    const previous = document.querySelector("[data-audit-prev]");
+    const next = document.querySelector("[data-audit-next]");
+    const refresh = document.querySelector("[data-audit-refresh]");
+    const dialog = document.querySelector("#audit-detail-dialog");
+    const detailTitle = dialog?.querySelector("[data-audit-detail-title]");
+    const detailSubtitle = dialog?.querySelector("[data-audit-detail-subtitle]");
+    const detailFacts = dialog?.querySelector("[data-audit-detail-facts]");
+    const detailLinks = dialog?.querySelector("[data-audit-detail-links]");
+    const pageSize = 40;
+    let offset = 0;
+    let loading = false;
+    let canRead = true;
+
+    const toRFC3339 = (value) => {
+      if (!value) return "";
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+    };
+
+    const openDetail = (item) => {
+      if (!dialog || !detailFacts || !detailLinks) {
+        return;
+      }
+      const outcome = auditOutcome(item.outcome);
+      if (detailTitle) {
+        detailTitle.textContent = `${auditActionLabel(item.method, item.route)} · #${item.sequence}`;
+      }
+      if (detailSubtitle) {
+        detailSubtitle.textContent = `${item.actor || "未知操作人"} · ${formatDate(item.occurred_at)}`;
+      }
+      const facts = [
+        ["操作人", item.actor || "—"],
+        ["角色", item.role || "—"],
+        ["结果", outcome.label],
+        ["请求", `${item.method || "—"} ${item.route || "—"}`],
+        ["资源", `${auditResourceLabel(item.resource_type)}${item.resource_id ? ` · ${item.resource_id}` : ""}`],
+        ["HTTP 状态", String(item.status_code ?? "—")],
+        ["客户端地址", item.client_ip || "—"],
+        ["请求 ID", item.request_id || "—"],
+        ["发生时间", formatDate(item.occurred_at)],
+      ];
+      detailFacts.replaceChildren(...facts.map(([label, value]) => {
+        const row = element("div");
+        row.append(element("dt", "", label), element("dd", "", value));
+        return row;
+      }));
+      const link = auditResourceLink(item);
+      detailLinks.replaceChildren(
+        link || element("p", "muted", "该审计记录没有可直接跳转的资源。"),
+      );
+      dialog.showModal();
+    };
+
+    const render = (payload) => {
+      const items = Array.isArray(payload?.items) ? payload.items : [];
+      list.replaceChildren(...items.map((item) => {
+        const article = element("article", "audit-timeline-item");
+        article.dataset.outcome = item.outcome || "failure";
+        const marker = element("span", "audit-timeline-marker");
+        marker.setAttribute("aria-hidden", "true");
+        const body = element("div", "audit-timeline-copy");
+        const heading = element("div", "audit-timeline-heading");
+        const outcome = auditOutcome(item.outcome);
+        heading.append(
+          element("strong", "", auditActionLabel(item.method, item.route)),
+          element("span", `badge ${outcome.className}`, outcome.label),
+        );
+        body.append(
+          heading,
+          element("p", "", `${item.actor || "未知操作人"} · ${item.role || "未知角色"} · ${auditResourceLabel(item.resource_type)}${item.resource_id ? ` ${item.resource_id}` : ""}`),
+          element("small", "", `${formatDate(item.occurred_at)} · ${item.method || "—"} · HTTP ${item.status_code ?? "—"}`),
+        );
+        const actions = element("div", "audit-timeline-actions");
+        const detail = element("button", "text-button", "详情");
+        detail.type = "button";
+        detail.addEventListener("click", () => openDetail(item));
+        actions.append(detail);
+        const resourceLink = auditResourceLink(item);
+        if (resourceLink) {
+          actions.append(resourceLink);
+        }
+        body.append(actions);
+        article.append(marker, body);
+        return article;
+      }));
+      const loaded = offset + items.length;
+      const pageIndex = Math.floor(offset / pageSize) + 1;
+      if (pageLabel) pageLabel.textContent = `第 ${pageIndex} 页`;
+      pagination?.toggleAttribute("hidden", items.length < pageSize && offset === 0);
+      if (previous) previous.disabled = offset === 0;
+      if (next) next.disabled = items.length < pageSize;
+      if (summary) {
+        summary.textContent = items.length
+          ? `当前显示第 ${offset + 1}–${loaded} 条记录。`
+          : "当前筛选没有可显示的操作记录。";
+      }
+      empty?.toggleAttribute("hidden", items.length > 0);
+    };
+
+    const load = async () => {
+      if (loading || !canRead) {
+        return;
+      }
+      loading = true;
+      refresh?.setAttribute("disabled", "");
+      showNotice(error);
+      permission?.setAttribute("hidden", "");
+      try {
+        const data = new FormData(root);
+        const query = new URLSearchParams({limit: String(pageSize), offset: String(offset)});
+        for (const [key, value] of data.entries()) {
+          const text = String(value || "").trim();
+          if (text) query.set(key, key === "from" || key === "to" ? toRFC3339(text) : text);
+        }
+        render(await api(`/api/v1/audit/events?${query}`));
+      } catch (requestError) {
+        if (requestError.status === 403) {
+          canRead = false;
+          list.replaceChildren();
+          empty?.setAttribute("hidden", "");
+          pagination?.setAttribute("hidden", "");
+          permission?.removeAttribute("hidden");
+          if (summary) summary.textContent = "当前角色无权读取操作审计。";
+          return;
+        }
+        showNotice(error, requestError.message, true);
+      } finally {
+        loading = false;
+        refresh?.removeAttribute("disabled");
+      }
+    };
+
+    root.addEventListener("submit", (event) => {
+      event.preventDefault();
+      offset = 0;
+      load();
+    });
+    root.addEventListener("reset", () => {
+      offset = 0;
+      window.setTimeout(load, 0);
+    });
+    previous?.addEventListener("click", () => {
+      offset = Math.max(0, offset - pageSize);
+      load();
+    });
+    next?.addEventListener("click", () => {
+      offset += pageSize;
+      load();
+    });
+    refresh?.addEventListener("click", load);
+    dialog?.querySelectorAll("[data-audit-detail-close]").forEach((button) => {
+      button.addEventListener("click", () => dialog.close());
+    });
+    dialog?.addEventListener("click", (event) => {
+      if (event.target === dialog) dialog.close();
+    });
+    load();
+  };
+
   const initGlobalNotifications = () => {
     const panel = document.querySelector("#notification-panel");
     const trigger = document.querySelector("[data-open-notifications]");
@@ -2427,6 +2680,7 @@
 
   initDashboard();
   initGlobalNotifications();
+  initAudit();
   initGroups();
   initMonitor();
   initMonitorTasks();
