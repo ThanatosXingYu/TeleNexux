@@ -182,6 +182,47 @@ func TestAccountHealthConclusionKeepsDeliveryFailureFromBlockingCollection(t *te
 	}
 }
 
+func TestAccountHealthConclusionExplainsMissingCollectionTargets(t *testing.T) {
+	capabilities := AccountCapabilities{
+		Connectivity:  AccountCapability{Status: AccountCapabilityHealthy},
+		Authorization: AccountCapability{Status: AccountCapabilityHealthy},
+		Verification:  AccountCapability{Status: AccountCapabilityHealthy},
+		Realtime:      AccountCapability{Status: AccountCapabilityHealthy},
+		Collection: AccountCapability{
+			Status: AccountCapabilityNotApplicable,
+			Reason: "没有启用的采集目标",
+		},
+		Indexing:      AccountCapability{Status: AccountCapabilityHealthy},
+		Proxy:         AccountCapability{Status: AccountCapabilityNotApplicable},
+		Notifications: AccountCapability{Status: AccountCapabilityHealthy},
+		SearchIndex:   AccountCapability{Status: AccountCapabilityHealthy},
+	}
+
+	conclusion, reason := accountHealthConclusion(capabilities)
+	if conclusion != AccountHealthCollectable ||
+		reason != "账号授权与连接可用；尚未配置启用的采集目标" {
+		t.Fatalf("missing collection target conclusion = %q, %q", conclusion, reason)
+	}
+}
+
+func TestAccountHealthConclusionExplainsEmptySearchIndex(t *testing.T) {
+	conclusion, reason := accountHealthConclusion(AccountCapabilities{
+		Connectivity:  AccountCapability{Status: AccountCapabilityHealthy},
+		Authorization: AccountCapability{Status: AccountCapabilityHealthy},
+		Verification:  AccountCapability{Status: AccountCapabilityHealthy},
+		Realtime:      AccountCapability{Status: AccountCapabilityHealthy},
+		Collection:    AccountCapability{Status: AccountCapabilityHealthy},
+		Indexing:      AccountCapability{Status: AccountCapabilityHealthy},
+		Proxy:         AccountCapability{Status: AccountCapabilityNotApplicable},
+		Notifications: AccountCapability{Status: AccountCapabilityHealthy},
+		SearchIndex:   AccountCapability{Status: AccountCapabilityNotApplicable},
+	})
+	if conclusion != AccountHealthCollectable ||
+		reason != "账号授权与连接可用；尚无已索引消息" {
+		t.Fatalf("empty search index conclusion = %q, %q", conclusion, reason)
+	}
+}
+
 func TestAccountCollectionCapabilityReportsTargetCounts(t *testing.T) {
 	now := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
 	lastSuccess := now.Add(-time.Minute).Format(time.RFC3339Nano)

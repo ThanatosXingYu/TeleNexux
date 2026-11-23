@@ -619,6 +619,20 @@ func accountHealthConclusion(capabilities AccountCapabilities) (string, string) 
 			return AccountHealthDegraded, "采集仍可用，但调查辅助能力尚未就绪"
 		}
 	}
+	if capabilities.Collection.Status == AccountCapabilityNotApplicable {
+		switch capabilities.Realtime.Status {
+		case AccountCapabilityHealthy:
+			return AccountHealthCollectable, "账号授权与实时监听可用；尚未配置启用的采集目标"
+		case AccountCapabilityDegraded:
+			return AccountHealthDegraded, capabilities.Realtime.Reason
+		case AccountCapabilityUnavailable:
+			return AccountHealthUncollectable, capabilities.Realtime.Reason
+		}
+		return AccountHealthCollectable, "账号授权与连接可用；尚未配置启用的采集目标"
+	}
+	if capabilities.SearchIndex.Status == AccountCapabilityNotApplicable {
+		return AccountHealthCollectable, "账号授权与连接可用；尚无已索引消息"
+	}
 	return AccountHealthCollectable, "授权、采集、通知和索引均已就绪"
 }
 
