@@ -2,10 +2,9 @@
 <div class="dashboard" data-dashboard>
   <section class="welcome-card card">
     <div class="welcome-main">
-      <span class="avatar avatar-large">{{.Account.Initials}}</span>
       <div>
-        <p class="eyebrow">工作空间概览</p>
-        <h1>欢迎回来，{{.Account.Name}}</h1>
+        <p class="eyebrow">工作台</p>
+        <h1>调查态势与待处理事项</h1>
         <p class="muted" data-dashboard-summary>正在读取 TeleNexus 运行数据...</p>
       </div>
     </div>
@@ -16,7 +15,43 @@
     </div>
   </section>
 
-  <section class="stats card">
+  <section class="card dashboard-posture" aria-label="调查态势">
+    <div class="card-header">
+      <div>
+        <h2>调查态势</h2>
+        <span class="muted" data-dashboard-posture-summary>正在读取账号、采集和告警状态...</span>
+      </div>
+      <span class="badge badge-neutral" data-dashboard-posture-state>检查中</span>
+    </div>
+    <div class="dashboard-posture-stages">
+      <a class="dashboard-posture-stage" href="/accounts" data-posture-stage="accounts">
+        <span class="stat-icon stat-blue"><span class="icon icon-users" aria-hidden="true"></span></span>
+        <span class="dashboard-posture-copy">
+          <strong>账号连接</strong>
+          <small data-dashboard-posture-account-copy>正在读取账号健康...</small>
+        </span>
+        <span class="badge badge-neutral" data-dashboard-posture-account-state>检查中</span>
+      </a>
+      <a class="dashboard-posture-stage" href="/monitor" data-posture-stage="collection">
+        <span class="stat-icon stat-orange"><span class="icon icon-radio-tower" aria-hidden="true"></span></span>
+        <span class="dashboard-posture-copy">
+          <strong>采集健康</strong>
+          <small data-dashboard-posture-collection-copy>正在读取采集批次...</small>
+        </span>
+        <span class="badge badge-neutral" data-dashboard-posture-collection-state>检查中</span>
+      </a>
+      <a class="dashboard-posture-stage" href="/monitor/alerts" data-posture-stage="alerts">
+        <span class="stat-icon stat-red"><span class="icon icon-bell-ring" aria-hidden="true"></span></span>
+        <span class="dashboard-posture-copy">
+          <strong>告警与证据</strong>
+          <small data-dashboard-posture-alert-copy>正在读取告警队列...</small>
+        </span>
+        <span class="badge badge-neutral" data-dashboard-posture-alert-state>检查中</span>
+      </a>
+    </div>
+  </section>
+
+  <section class="stats card dashboard-stats" aria-label="平台数据">
     <div class="card-header">
       <h2>平台数据</h2>
       <span class="badge badge-blue" data-dashboard-updated>刚刚更新</span>
@@ -38,6 +73,22 @@
         <span class="stat-icon stat-red"><span class="icon icon-bell-ring" aria-hidden="true"></span></span>
         <span><strong data-dashboard-alert-count>—</strong><small>待处理告警</small></span>
       </a>
+    </div>
+  </section>
+
+  <section class="card dashboard-queue" aria-label="待处理队列">
+    <div class="card-header">
+      <div>
+        <h2>待处理队列</h2>
+        <span class="muted" data-dashboard-queue-summary>正在汇总需要跟进的异常...</span>
+      </div>
+      <button class="button button-secondary" type="button" data-dashboard-refresh>
+        <span class="icon icon-refresh-cw" aria-hidden="true"></span>
+        刷新
+      </button>
+    </div>
+    <div class="dashboard-queue-list" data-dashboard-queue>
+      <p class="business-empty-copy">正在读取待处理项...</p>
     </div>
   </section>
 

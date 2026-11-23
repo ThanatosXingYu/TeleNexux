@@ -712,15 +712,228 @@
     if (!root) {
       return;
     }
+    let loading = false;
+
+    const setPosture = (selector, label, tone, copy) => {
+      const badge = root.querySelector(selector);
+      if (badge) {
+        badge.textContent = label;
+        badge.className = `badge ${tone}`;
+      }
+      if (copy) {
+        setText(selector.replace("-state", "-copy"), copy, root);
+      }
+    };
+
+    const queueItem = (label, detail, href, tone, priority) => {
+      const row = element("a", "dashboard-queue-item");
+      row.href = href;
+      row.dataset.priority = String(priority);
+      const icon = element("span", `dashboard-queue-icon ${tone}`);
+      icon.append(element("span", "icon icon-activity"));
+      const copy = element("span", "dashboard-queue-copy");
+      copy.append(element("strong", "", label), element("small", "", detail));
+      row.append(icon, copy, element("span", "icon icon-chevron-down dashboard-queue-arrow"));
+      return row;
+    };
+
+    const renderPosture = (accountHealth, targets, center, searchHealth) => {
+      const hasHealth = Array.isArray(accountHealth);
+      const collectable = hasHealth
+        ? accountHealth.filter((item) => item.conclusion === "collectable").length
+        : 0;
+      const degraded = hasHealth
+        ? accountHealth.filter((item) => item.conclusion === "degraded").length
+        : 0;
+      const unavailable = hasHealth
+        ? accountHealth.filter((item) => item.conclusion === "uncollectable").length
+        : 0;
+      const accountTone = !hasHealth
+        ? "badge-neutral"
+        : unavailable > 0 ? "badge-red" : degraded > 0 ? "badge-orange" : "badge-green";
+      setPosture(
+        "[data-dashboard-posture-account-state]",
+        hasHealth ? (unavailable > 0 ? "不可采集" : degraded > 0 ? "降级" : "可采集") : "不可用",
+        accountTone,
+        hasHealth
+          ? `${collectable} 个可采集 · ${degraded} 个降级 · ${unavailable} 个不可采集`
+          : "账号健康接口暂时不可用。",
+      );
+
+      const targetItems = Array.isArray(targets) ? targets : null;
+      const backlog = targetItems
+        ? targetItems.filter((item) => item.backlog_detected).length
+        : 0;
+      const flood = targetItems
+        ? targetItems.filter((item) => item.flood_wait).length
+        : 0;
+      const targetFailures = targetItems
+        ? targetItems.filter((item) => Number(item.consecutive_failures) > 0).length
+        : 0;
+      const collectionTone = !targetItems
+        ? "badge-neutral"
+        : flood > 0 || backlog > 0 || targetFailures > 0 ? "badge-orange" : "badge-green";
+      setPosture(
+        "[data-dashboard-posture-collection-state]",
+        targetItems
+          ? (flood > 0 || backlog > 0 || targetFailures > 0 ? "需关注" : "正常")
+          : "不可用",
+        collectionTone,
+        targetItems
+          ? `${targetItems.length} 个采集目标 · ${backlog} 个积压 · ${flood} 个限流 · ${targetFailures} 个失败`
+          : "采集目标接口暂时不可用。",
+      );
+
+      const pending = Number(center?.summary?.pending_alerts) || 0;
+      const failedDeliveries = Number(center?.summary?.failed_deliveries) || 0;
+      const hasNotificationCenter = center?.summary && typeof center.summary === "object";
+      const searchDegraded = searchHealth?.needs_rebuild || searchHealth?.status === "degraded";
+      const alertTone = failedDeliveries > 0
+        ? "badge-red"
+        : searchDegraded
+          ? "badge-orange"
+          : pending > 0
+            ? "badge-orange"
+            : hasNotificationCenter && searchHealth
+              ? "badge-green"
+              : "badge-neutral";
+      setPosture(
+        "[data-dashboard-posture-alert-state]",
+        !hasNotificationCenter
+          ? "不可用"
+          : failedDeliveries > 0
+            ? "通知失败"
+            : searchDegraded
+              ? "索引降级"
+              : pending > 0
+                ? "待处理"
+                : searchHealth
+                  ? "正常"
+                  : "部分可用",
+        alertTone,
+        hasNotificationCenter
+          ? `${pending} 个待处理告警 · ${failedDeliveries} 个投递失败${
+            searchHealth ? ` · 搜索索引${searchDegraded ? "需要检查" : "正常"}` : " · 搜索索引状态不可用"
+          }`
+          : "通知中心接口暂时不可用。",
+      );
+    };
+
+    const renderQueue = (accountHealth, targets, center) => {
+      const queue = root.querySelector("[data-dashboard-queue]");
+      if (!queue) {
+        return;
+      }
+      const items = [];
+      if (Array.isArray(accountHealth)) {
+        accountHealth
+          .filter((item) => item.conclusion !== "collectable")
+          .forEach((item) => {
+            const unavailable = item.conclusion === "uncollectable";
+            items.push(queueItem(
+              unavailable ? "账号不可采集" : "账号采集降级",
+              `账号 ${item.account_id} · ${item.reason || "需要检查授权、代理或采集链路"}`,
+              `/accounts/${encodeURIComponent(item.account_id)}`,
+              unavailable ? "stat-red" : "stat-orange",
+              unavailable ? 1 : 4,
+            ));
+          });
+      }
+      if (Array.isArray(targets)) {
+        targets.forEach((target) => {
+          if (target.flood_wait) {
+            items.push(queueItem(
+              "采集目标限流",
+              `${target.peer_title || target.peer_id} · 账号 ${target.account_id} · FloodWait`,
+              "/monitor",
+              "stat-orange",
+              2,
+            ));
+          } else if (target.backlog_detected) {
+            items.push(queueItem(
+              "采集批次积压",
+              `${target.peer_title || target.peer_id} · 账号 ${target.account_id} · 批次 ${target.last_batch_id || "未知"}`,
+              `/monitor?batch=${encodeURIComponent(target.last_batch_id || "")}`,
+              "stat-orange",
+              3,
+            ));
+          } else if (Number(target.consecutive_failures) > 0) {
+            items.push(queueItem(
+              "采集连续失败",
+              `${target.peer_title || target.peer_id} · 账号 ${target.account_id} · ${target.last_error || `${target.consecutive_failures} 次失败`}`,
+              "/monitor",
+              "stat-orange",
+              4,
+            ));
+          }
+        });
+      }
+      const failedDeliveries = Number(center?.summary?.failed_deliveries) || 0;
+      if (failedDeliveries > 0) {
+        items.push(queueItem(
+          "通知投递失败",
+          `${failedDeliveries} 条通知投递失败，告警仍可在站内查看`,
+          "/monitor/alerts?state=pending&delivery=failed",
+          "stat-red",
+          2,
+        ));
+      }
+      const pending = Number(center?.summary?.pending_alerts) || 0;
+      if (pending > 0) {
+        items.push(queueItem(
+          "待处理告警",
+          `${pending} 条告警等待确认或解决`,
+          "/monitor/alerts?state=pending",
+          "stat-red",
+          5,
+        ));
+      }
+      items.sort((left, right) => Number(left.dataset.priority) - Number(right.dataset.priority));
+      const visible = items.slice(0, 8);
+      queue.replaceChildren(
+        ...(visible.length
+          ? visible
+          : [createEmptyCopy("当前没有需要立即处理的账号、采集或通知异常。")]),
+      );
+      setText(
+        "[data-dashboard-queue-summary]",
+        visible.length ? `按优先级显示 ${visible.length} 项，共发现 ${items.length} 项。` : "当前没有待处理异常。",
+        root,
+      );
+    };
+
     const updateDashboard = async () => {
+      if (loading) {
+        return;
+      }
+      loading = true;
       try {
-        const [dashboard, accounts, report, alerts, health] = await Promise.all([
+        const results = await Promise.allSettled([
           api("/api/v1/dashboard"),
           loadAccounts(),
           api("/api/v1/reports?days=7"),
           api("/api/v1/monitor/alerts?state=pending&limit=5"),
           api("/api/v1/health"),
+          api("/api/v1/accounts/health"),
+          api("/api/v1/monitor/targets"),
+          api("/api/v1/monitor/notifications"),
+          api("/api/v1/search/health"),
         ]);
+        const value = (index, fallback = null) => (
+          results[index]?.status === "fulfilled" ? results[index].value : fallback
+        );
+        if (results[0]?.status !== "fulfilled") {
+          throw results[0].reason;
+        }
+        const dashboard = value(0);
+        const accounts = value(1, []);
+        const report = value(2, {});
+        const alerts = value(3, {});
+        const health = value(4, {});
+        const accountHealth = value(5, null);
+        const targets = value(6, null);
+        const center = value(7);
+        const searchHealth = value(8);
         const accountCount = Number(dashboard.account_count) || 0;
         const onlineCount = Number(dashboard.online_count) || 0;
         const monitorCount = Number(dashboard.monitor_count) || 0;
@@ -747,6 +960,8 @@
         setText("[data-dashboard-service]", serviceStatus === "ok" ? "服务运行正常" : `服务${healthLabel}`, root);
         setText("[data-dashboard-health]", healthLabel, root);
         setText("[data-dashboard-telegram]", dashboard.telegram_ready ? "已配置" : "未配置", root);
+        renderPosture(accountHealth, targets, center, searchHealth);
+        renderQueue(accountHealth, targets, center);
 
         const accountTask = root.querySelector("[data-dashboard-account-task]");
         if (accountTask) {
@@ -793,8 +1008,11 @@
       } catch (error) {
         setText("[data-dashboard-summary]", error.message, root);
         setText("[data-dashboard-service]", "数据读取失败", root);
+      } finally {
+        loading = false;
       }
     };
+    root.querySelector("[data-dashboard-refresh]")?.addEventListener("click", updateDashboard);
     updateDashboard();
   };
 

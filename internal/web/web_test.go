@@ -20,11 +20,15 @@ func TestDashboardRendersSharedLayout(t *testing.T) {
 	body := recorder.Body.String()
 	for _, expected := range []string{
 		"<title>工作台 · TeleNexus</title>",
-		"欢迎回来，admin",
+		"<h1>调查态势与待处理事项</h1>",
 		`class="menu-entry active" href="/"`,
 		`data-page-tabs data-current-path="/"`,
 		`class="page-tab is-affix active" data-tab-path="/"`,
 		"TeleNexus · Telegram 多账号管理平台",
+		`data-dashboard-posture-summary`,
+		`data-dashboard-queue`,
+		`data-dashboard-refresh`,
+		`class="stats card dashboard-stats"`,
 	} {
 		if !strings.Contains(body, expected) {
 			t.Errorf("dashboard body missing %q", expected)
