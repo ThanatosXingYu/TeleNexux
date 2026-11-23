@@ -215,15 +215,15 @@ func (r *Renderer) accountWorkspace(w http.ResponseWriter, req *http.Request, se
 
 func (r *Renderer) system(w http.ResponseWriter, _ *http.Request, session Session) {
 	r.render(w, pageData{
-		Title:       "系统配置",
-		Section:     "系统配置",
+		Title:       "系统管理",
+		Section:     "系统管理",
 		Description: "配置运行环境、Telegram 凭据、页面布局和服务监听地址",
 		ActivePath:  "/system",
 		TabPath:     "/system",
 		Page:        "system",
 		SettingsTab: "basic",
 		Navigation:  navigation("/system", session),
-		Breadcrumbs: []breadcrumb{{Label: "工作台", Path: "/"}, {Label: "系统配置"}, {Label: "基础配置"}},
+		Breadcrumbs: []breadcrumb{{Label: "工作台", Path: "/"}, {Label: "系统管理"}, {Label: "基础配置"}},
 		Account:     accountForSession(session),
 	})
 }
@@ -238,7 +238,7 @@ func (r *Renderer) healthSettings(w http.ResponseWriter, _ *http.Request, sessio
 		Page:        "system",
 		SettingsTab: "status",
 		Navigation:  navigation("/system/health", session),
-		Breadcrumbs: []breadcrumb{{Label: "工作台", Path: "/"}, {Label: "系统配置", Path: "/system"}, {Label: "服务状态"}},
+		Breadcrumbs: []breadcrumb{{Label: "工作台", Path: "/"}, {Label: "系统管理", Path: "/system"}, {Label: "服务状态"}},
 		Account:     accountForSession(session),
 	})
 }
@@ -290,7 +290,7 @@ var pages = []pageDefinition{
 	{Path: "/correlations", Group: "data", Title: "关联分析", Page: "correlations", Description: "发现跨账号重复链接、域名、发送者和文本线索"},
 	{Path: "/reports", Group: "data", Title: "数据报表", Page: "reports", Description: "查看账号活跃度和监控趋势"},
 	{Path: "/cases", Group: "cases", Title: "案件调查", Page: "cases", Description: "组织账号、证据、告警和人工判断"},
-	{Path: "/system", Group: "system", Title: "系统配置", Page: "system", Description: "配置运行环境、Telegram 凭据与服务参数"},
+	{Path: "/system", Group: "system", Title: "基础配置", Page: "system", Description: "配置运行环境、Telegram 凭据与服务参数"},
 	{Path: "/system/health", Group: "system", Title: "服务状态", Page: "system-health", Description: "查看 Go 服务与基础设施状态"},
 	{Path: "/system/audit", Group: "system", Title: "操作审计", Page: "system-audit", Description: "审查管理员和操作员的敏感操作"},
 }

@@ -63,6 +63,28 @@ func TestSearchItemsIncludeGroupContextAndPermissions(t *testing.T) {
 	}
 }
 
+func TestSystemPagesUseSystemManagementContext(t *testing.T) {
+	handler := newTestHandler(t)
+	for _, test := range []struct {
+		path string
+		want string
+	}{
+		{path: "/system", want: `系统管理</a>`},
+		{path: "/system/health", want: `系统管理</a>`},
+	} {
+		request := httptest.NewRequest(http.MethodGet, test.path, nil)
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", test.path, recorder.Code)
+		}
+		if body := recorder.Body.String(); !strings.Contains(body, test.want) ||
+			strings.Contains(body, `系统配置</a>`) {
+			t.Fatalf("%s did not use the system management breadcrumb", test.path)
+		}
+	}
+}
+
 func TestEveryNavigationPageRenders(t *testing.T) {
 	handler := newTestHandler(t)
 	for _, page := range pages {
