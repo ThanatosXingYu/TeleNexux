@@ -112,6 +112,7 @@ func TestTelegramClientScriptBehaviors(t *testing.T) {
 		`state.profileRequest += 1;`,
 		`if (!open) {`,
 		`state.profileRequest += 1;`,
+		`root.querySelectorAll("[data-toggle-profile], [data-account-menu], [data-account-profile]")`,
 		`该账号当前不可用，请重新登录后再查看会话`,
 		`loadMessages("older")`,
 		`mediaPreviewURL(message, chat)`,

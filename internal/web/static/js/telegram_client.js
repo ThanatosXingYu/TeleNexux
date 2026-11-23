@@ -2603,7 +2603,7 @@
       state.profileRequest += 1;
     }
     elements.profilePanel.hidden = !open;
-    root.querySelectorAll('[aria-label="聊天信息"], [aria-label="账号信息"]').forEach((button) => {
+    root.querySelectorAll("[data-toggle-profile], [data-account-menu], [data-account-profile]").forEach((button) => {
       button.setAttribute("aria-expanded", String(open));
     });
     if (open) {
