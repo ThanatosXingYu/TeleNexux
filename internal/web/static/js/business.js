@@ -3792,9 +3792,247 @@
       return "";
     };
 
-    const renderReferences = (references) => {
+    const chainStateLabel = (state) => ({
+      available: "可用",
+      stale: "已失效",
+      missing: "缺失",
+      unknown: "无法确认",
+    })[state] || "无法确认";
+
+    const chainStateClass = (state) => (
+      state === "available" ? "badge badge-green" : "badge badge-orange"
+    );
+
+    const chainHash = (value) => (
+      String(value || "").trim() || "未记录内容哈希"
+    );
+
+    const chainNode = ({
+      index,
+      title,
+      status = "unknown",
+      facts = [],
+      reason = "",
+    }) => {
+      const item = element("li", "case-source-node");
+      item.dataset.state = status;
+      const marker = element("span", "case-source-marker", String(index));
+      marker.setAttribute("aria-hidden", "true");
+      const body = element("div", "case-source-node-body");
+      const heading = element("div", "case-source-node-heading");
+      heading.append(
+        element("strong", "", title),
+        element("span", chainStateClass(status), chainStateLabel(status)),
+      );
+      body.append(heading);
+      const availableFacts = facts.filter(([, value]) => (
+        value !== undefined && value !== null && value !== ""
+      ));
+      if (availableFacts.length) {
+        const description = element("dl", "case-source-facts");
+        availableFacts.forEach(([label, value]) => {
+          description.append(
+            element("dt", "", label),
+            element("dd", "", value),
+          );
+        });
+        body.append(description);
+      }
+      if (reason) {
+        body.append(element("p", "case-source-reason", reason));
+      }
+      item.append(marker, body);
+      return item;
+    };
+
+    const sourceChainLinks = (chain) => {
+      const links = element("div", "case-source-links");
+      if (
+        Number(chain.account?.id) > 0 &&
+        Number(chain.conversation?.id) > 0 &&
+        Number(chain.message?.id) > 0
+      ) {
+        const query = new URLSearchParams({
+          chat: `${chain.conversation.type || "user"}:${chain.conversation.id}`,
+          message: String(chain.message.id),
+        });
+        const locate = element("a", "text-button", "定位原消息");
+        locate.href = `/accounts/${encodeURIComponent(chain.account.id)}/web?${query}`;
+        links.append(locate);
+      }
+      if (chain.batch?.id) {
+        const batch = element("a", "text-button", "打开批次时间线");
+        batch.href = `/monitor?batch=${encodeURIComponent(chain.batch.id)}`;
+        links.append(batch);
+      }
+      if (chain.delivery?.id) {
+        const delivery = element("a", "text-button", "查看通知投递");
+        delivery.href = "/monitor/alerts";
+        links.append(delivery);
+      }
+      return links.childElementCount ? links : null;
+    };
+
+    const renderSourceChain = (reference, chain) => {
+      const wrapper = element("details", "case-source-chain");
+      const summary = element("summary", "case-source-chain-summary");
+      summary.append(
+        element("span", "case-source-summary-title", "展开来源链"),
+        element(
+          "span",
+          chainStateClass(chain?.data_state || reference.data_state),
+          chainStateLabel(chain?.data_state || reference.data_state),
+        ),
+      );
+      wrapper.append(summary);
+      if (!chain) {
+        wrapper.append(element(
+          "p",
+          "case-source-unavailable",
+          "来源链暂时无法读取；引用状态仍以当前记录为准。",
+        ));
+        return wrapper;
+      }
+
+      const list = element("ol", "case-source-list");
+      const account = chain.account || {};
+      const conversation = chain.conversation || {};
+      const message = chain.message || {};
+      const evidence = chain.evidence || {};
+      const batch = chain.batch || {};
+      const rule = chain.rule || {};
+      const delivery = chain.delivery || {};
+      const phone = account.phone_number ? formatPhone(account.phone_number) : "";
+      list.append(
+        chainNode({
+          index: 1,
+          title: "账号",
+          status: account.data_state,
+          facts: [
+            [
+              "账号",
+              account.display_name ||
+                account.username ||
+                (account.id ? `#${account.id}` : "未关联"),
+            ],
+            ["用户名", account.username ? `@${account.username}` : ""],
+            ["手机号", phone],
+          ],
+        }),
+        chainNode({
+          index: 2,
+          title: "会话",
+          status: conversation.data_state,
+          facts: [
+            ["类型", peerLabels[conversation.type] || conversation.type || "未关联"],
+            ["会话 ID", conversation.id || ""],
+          ],
+        }),
+        chainNode({
+          index: 3,
+          title: "原始消息",
+          status: message.data_state,
+          facts: [["消息 ID", message.id || ""]],
+          reason: message.available
+            ? ""
+            : "消息引用缺少稳定标识，无法从当前记录定位原消息。",
+        }),
+        chainNode({
+          index: 4,
+          title: "证据事件",
+          status: evidence.data_state,
+          facts: [
+            ["事件 ID", evidence.event_id || ""],
+            ["事件类型", evidence.event_type || ""],
+            ["事件版本", evidence.version ? `v${evidence.version}` : ""],
+            ["Schema", evidence.schema_version ? `v${evidence.schema_version}` : ""],
+            [
+              "内容 SHA-256",
+              evidence.content_sha256 ? chainHash(evidence.content_sha256) : "",
+            ],
+            [
+              "后续版本",
+              evidence.later_event_id
+                ? `${evidence.later_event_id} · v${evidence.later_version || "?"}`
+                : "",
+            ],
+          ],
+          reason: evidence.available
+            ? ""
+            : "历史证据不可用，当前消息投影不能替代原始证据。",
+        }),
+        chainNode({
+          index: 5,
+          title: "采集批次",
+          status: batch.data_state,
+          facts: [
+            ["批次 ID", batch.id || ""],
+            ["状态", batch.status || ""],
+            ["开始", batch.started_at ? formatDate(batch.started_at) : ""],
+            ["完成", batch.finished_at ? formatDate(batch.finished_at) : ""],
+            [
+              "清单 SHA-256",
+              batch.payload_sha256 ? chainHash(batch.payload_sha256) : "",
+            ],
+          ],
+          reason: batch.available
+            ? ""
+            : "采集批次不可用或尚未关联，无法判断该证据是否完整采集。",
+        }),
+        chainNode({
+          index: 6,
+          title: "规则版本",
+          status: rule.data_state,
+          facts: [
+            ["规则", rule.name || ""],
+            ["版本", rule.version ? `v${rule.version}` : ""],
+          ],
+          reason: rule.available ? "" : "没有找到生成该告警的规则版本。",
+        }),
+        chainNode({
+          index: 7,
+          title: "通知投递",
+          status: delivery.data_state,
+          facts: [
+            ["状态", delivery.state || ""],
+            [
+              "尝试次数",
+              delivery.attempts !== undefined ? String(delivery.attempts) : "",
+            ],
+            [
+              "最近尝试",
+              delivery.last_attempt_at ? formatDate(delivery.last_attempt_at) : "",
+            ],
+            [
+              "下次尝试",
+              delivery.next_attempt_at ? formatDate(delivery.next_attempt_at) : "",
+            ],
+            ["失败原因", delivery.error || ""],
+          ],
+          reason: delivery.available
+            ? ""
+            : "该链路没有可用的通知投递记录；告警仍可在站内查看。",
+        }),
+      );
+      if (chain.reason) {
+        wrapper.append(element("p", "case-source-unavailable", chain.reason));
+      }
+      wrapper.append(list);
+      const links = sourceChainLinks(chain);
+      if (links) {
+        wrapper.append(links);
+      }
+      return wrapper;
+    };
+
+    const renderReferences = (references, chains = []) => {
       const container = document.querySelector("[data-case-reference-list]");
       const referencesEmpty = document.querySelector("[data-case-reference-empty]");
+      const chainMap = new Map(
+        chains
+          .filter((chain) => chain && Number(chain.reference_id) > 0)
+          .map((chain) => [Number(chain.reference_id), chain]),
+      );
       container?.replaceChildren(...references.map((reference) => {
         const row = element("article", "case-reference-item");
         const heading = element("div", "case-reference-heading");
@@ -3849,6 +4087,7 @@
           footer.append(remove);
         }
         row.append(heading, footer);
+        row.append(renderSourceChain(reference, chainMap.get(Number(reference.id))));
         return row;
       }));
       container?.toggleAttribute("hidden", references.length === 0);
@@ -3864,6 +4103,9 @@
       const item = selectedDetail.case || selectedDetail.Case || {};
       const events = Array.isArray(selectedDetail.events) ? selectedDetail.events : [];
       const references = Array.isArray(selectedDetail.references) ? selectedDetail.references : [];
+      const sourceChains = Array.isArray(selectedDetail.source_chains)
+        ? selectedDetail.source_chains
+        : [];
       setText("[data-case-title]", caseLabel(item));
       setText("[data-case-meta]", `案件 #${item.id || "—"} · 版本 ${item.version || "—"}`);
       const badge = document.querySelector("[data-case-status]");
@@ -3878,7 +4120,7 @@
       setText("[data-case-updated-at]", formatDate(item.updated_at));
       setText("[data-case-reference-count]", Number(item.reference_count ?? references.length) || 0);
       setText("[data-case-event-count]", Number(item.event_count ?? events.length) || 0);
-      renderReferences(references);
+      renderReferences(references, sourceChains);
       renderTimeline(events);
     };
 
