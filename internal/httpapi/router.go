@@ -265,6 +265,11 @@ type OperationsService interface {
 		ctx context.Context,
 		query operations.CorrelationQuery,
 	) (operations.CorrelationAnalysis, error)
+	RecordCorrelationDisposition(
+		ctx context.Context,
+		input operations.CorrelationDispositionInput,
+		actor string,
+	) (operations.CorrelationDisposition, error)
 	BuildReport(ctx context.Context, days int) (operations.Report, error)
 	BuildEvidenceManifest(
 		ctx context.Context,
@@ -480,6 +485,8 @@ func (a *API) Handler() http.Handler {
 		a.requireAPIPermission(auth.PermissionReportRead, a.messageReport))
 	mux.HandleFunc("GET /api/v1/correlations",
 		a.requireAPIPermission(auth.PermissionMessageRead, a.correlationAnalysis))
+	mux.HandleFunc("POST /api/v1/correlations/{id}/disposition",
+		a.requireAPIPermission(auth.PermissionCaseWrite, a.recordCorrelationDisposition))
 	mux.HandleFunc("GET /api/v1/evidence/manifest",
 		a.requireAPIPermission(auth.PermissionReportRead, a.evidenceManifest))
 	mux.Handle("GET /system/audit",
@@ -1263,6 +1270,56 @@ func (a *API) correlationAnalysis(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, analysis)
+}
+
+func (a *API) recordCorrelationDisposition(w http.ResponseWriter, r *http.Request) {
+	if !a.prepareOperations(w) {
+		return
+	}
+	var input struct {
+		Type            string `json:"type"`
+		Days            int    `json:"days"`
+		ExpectedVersion int    `json:"expected_version"`
+		MatcherVersion  int    `json:"matcher_version"`
+		Status          string `json:"status"`
+		Note            string `json:"note"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(r.Body, 16<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_correlation_disposition", "关联线索处置参数无效")
+		return
+	}
+	disposition, err := a.operations.RecordCorrelationDisposition(
+		r.Context(),
+		operations.CorrelationDispositionInput{
+			GroupID:         r.PathValue("id"),
+			Type:            input.Type,
+			Days:            input.Days,
+			ExpectedVersion: input.ExpectedVersion,
+			MatcherVersion:  input.MatcherVersion,
+			Status:          input.Status,
+			Note:            input.Note,
+		},
+		currentActor(r),
+	)
+	if err != nil {
+		switch {
+		case errors.Is(err, operations.ErrInvalidCorrelationDisposition):
+			writeError(w, http.StatusBadRequest, "invalid_correlation_disposition", err.Error())
+			return
+		case errors.Is(err, operations.ErrCorrelationGroupNotFound):
+			writeError(w, http.StatusNotFound, "correlation_group_not_found", "关联线索已不在当前分析结果中")
+			return
+		case errors.Is(err, operations.ErrCorrelationVersionConflict):
+			writeError(w, http.StatusConflict, "correlation_version_conflict", "线索处置已被其他操作更新，请刷新后重试")
+			return
+		}
+		a.logger.Error("record correlation disposition", "error", err)
+		writeError(w, http.StatusInternalServerError, "correlation_disposition_failed", "关联线索处置暂时无法保存")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"disposition": disposition})
 }
 
 func (a *API) searchIndexHealth(w http.ResponseWriter, r *http.Request) {
@@ -4169,6 +4226,10 @@ func auditResource(r *http.Request) (string, string) {
 	if groupID := r.PathValue("id"); groupID != "" &&
 		strings.Contains(pattern, "/groups/") {
 		return "account_group", groupID
+	}
+	if groupID := r.PathValue("id"); groupID != "" &&
+		strings.Contains(pattern, "/correlations/") {
+		return "correlation", groupID
 	}
 	if caseID := r.PathValue("id"); caseID != "" &&
 		strings.HasPrefix(pattern, "/api/v1/cases/") {

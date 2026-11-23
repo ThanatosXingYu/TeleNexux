@@ -2,6 +2,7 @@ package operations
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -148,5 +149,161 @@ func TestAnalyzeCorrelationsIdentifiesSharedCryptoAddresses(t *testing.T) {
 		!strings.HasSuffix(group.ExplorerURL, strings.ToLower(address[2:])) ||
 		!strings.Contains(group.ConfidenceReason, "不代表地址归属") {
 		t.Fatalf("crypto group = %+v", group)
+	}
+}
+
+func TestRecordCorrelationDispositionKeepsVersionedHistory(t *testing.T) {
+	ctx := context.Background()
+	service := newTestService(t)
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+	const link = "https://example.com/case?id=42"
+	for _, accountID := range []int64{1, 2} {
+		if _, err := service.IngestBatch(ctx, IngestBatchInput{
+			BatchID:   fmt.Sprintf("disposition-%d", accountID),
+			Source:    "test",
+			AccountID: accountID,
+			PeerType:  "chat",
+			PeerID:    300 + accountID,
+			PeerTitle: "Operations",
+			Messages: []MessageRecord{{
+				AccountID: accountID,
+				PeerType:  "chat",
+				PeerID:    300 + accountID,
+				PeerTitle: "Operations",
+				MessageID: 601,
+				Sender:    "Alice",
+				Text:      link,
+				SentAt:    now.Add(-time.Minute),
+			}},
+		}); err != nil {
+			t.Fatalf("IngestBatch(account %d) error = %v", accountID, err)
+		}
+	}
+	analysis, err := service.AnalyzeCorrelations(ctx, CorrelationQuery{
+		Days:  30,
+		Types: []string{CorrelationLink},
+		Limit: 10,
+	})
+	if err != nil || len(analysis.Groups) != 1 {
+		t.Fatalf("AnalyzeCorrelations() = %+v, error = %v", analysis, err)
+	}
+	group := analysis.Groups[0]
+	input := CorrelationDispositionInput{
+		GroupID:         group.ID,
+		Type:            group.Type,
+		Days:            30,
+		ExpectedVersion: 0,
+		MatcherVersion:  CorrelationMatcherVersion,
+		Status:          CorrelationReviewed,
+		Note:            "  核查原始消息  ",
+	}
+	first, err := service.RecordCorrelationDisposition(ctx, input, "analyst")
+	if err != nil {
+		t.Fatalf("RecordCorrelationDisposition(first) error = %v", err)
+	}
+	if first.Version != 1 || first.Status != CorrelationReviewed ||
+		first.Note != "核查原始消息" || first.MatcherVersion != CorrelationMatcherVersion {
+		t.Fatalf("first disposition = %+v", first)
+	}
+	input.ExpectedVersion = 1
+	input.Status = CorrelationRecheck
+	second, err := service.RecordCorrelationDisposition(ctx, input, "analyst")
+	if err != nil {
+		t.Fatalf("RecordCorrelationDisposition(second) error = %v", err)
+	}
+	if second.Version != 2 || second.Status != CorrelationRecheck {
+		t.Fatalf("second disposition = %+v", second)
+	}
+	if _, err := service.RecordCorrelationDisposition(ctx, input, "analyst"); !errors.Is(
+		err,
+		ErrCorrelationVersionConflict,
+	) {
+		t.Fatalf("stale RecordCorrelationDisposition() error = %v", err)
+	}
+	refreshed, err := service.AnalyzeCorrelations(ctx, CorrelationQuery{
+		Days:  30,
+		Types: []string{CorrelationLink},
+		Limit: 10,
+	})
+	if err != nil || len(refreshed.Groups) != 1 || refreshed.Groups[0].Disposition == nil ||
+		refreshed.Groups[0].Disposition.Version != 2 {
+		t.Fatalf("refreshed analysis = %+v, error = %v", refreshed, err)
+	}
+	if _, err := service.db.ExecContext(ctx, `
+UPDATE correlation_dispositions SET note = 'rewritten' WHERE group_id = ?`,
+		group.ID,
+	); err == nil {
+		t.Fatal("correlation disposition update succeeded")
+	}
+	if _, err := service.db.ExecContext(ctx, `
+DELETE FROM correlation_dispositions WHERE group_id = ?`,
+		group.ID,
+	); err == nil {
+		t.Fatal("correlation disposition delete succeeded")
+	}
+}
+
+func TestRecordCorrelationDispositionRejectsInvalidInput(t *testing.T) {
+	service := newTestService(t)
+	base := CorrelationDispositionInput{
+		GroupID:        "missing",
+		Type:           CorrelationLink,
+		Days:           30,
+		MatcherVersion: CorrelationMatcherVersion,
+		Status:         CorrelationReviewed,
+	}
+	tests := []struct {
+		name  string
+		input CorrelationDispositionInput
+	}{
+		{name: "missing type", input: CorrelationDispositionInput{
+			GroupID: base.GroupID, Days: base.Days,
+			MatcherVersion: base.MatcherVersion, Status: base.Status,
+		}},
+		{name: "stale matcher", input: CorrelationDispositionInput{
+			GroupID: base.GroupID, Type: base.Type, Days: base.Days,
+			MatcherVersion: 0, Status: base.Status,
+		}},
+		{name: "unknown status", input: CorrelationDispositionInput{
+			GroupID: base.GroupID, Type: base.Type, Days: base.Days,
+			MatcherVersion: base.MatcherVersion, Status: "closed",
+		}},
+		{name: "invalid days", input: CorrelationDispositionInput{
+			GroupID: base.GroupID, Type: base.Type, Days: 91,
+			MatcherVersion: base.MatcherVersion, Status: base.Status,
+		}},
+		{name: "blank group", input: CorrelationDispositionInput{
+			GroupID: "   ", Type: base.Type, Days: base.Days,
+			MatcherVersion: base.MatcherVersion, Status: base.Status,
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := service.RecordCorrelationDisposition(
+				context.Background(),
+				test.input,
+				"analyst",
+			); !errors.Is(err, ErrInvalidCorrelationDisposition) {
+				t.Fatalf("RecordCorrelationDisposition() error = %v", err)
+			}
+		})
+	}
+}
+
+func TestRecordCorrelationDispositionReturnsNotFoundForStaleGroup(t *testing.T) {
+	service := newTestService(t)
+	_, err := service.RecordCorrelationDisposition(context.Background(),
+		CorrelationDispositionInput{
+			GroupID:        strings.Repeat("a", 24),
+			Type:           CorrelationLink,
+			Days:           30,
+			MatcherVersion: CorrelationMatcherVersion,
+			Status:         CorrelationReviewed,
+		},
+		"analyst",
+	)
+	if !errors.Is(err, ErrCorrelationGroupNotFound) {
+		t.Fatalf("RecordCorrelationDisposition() error = %v", err)
 	}
 }

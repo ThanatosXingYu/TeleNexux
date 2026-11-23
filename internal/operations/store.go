@@ -778,6 +778,39 @@ CREATE UNIQUE INDEX IF NOT EXISTS case_references_active_batch_idx
 CREATE UNIQUE INDEX IF NOT EXISTS case_references_active_alert_idx
 	ON case_references(case_id, alert_id)
 	WHERE kind = 'alert' AND removed_at = '';
+CREATE TABLE IF NOT EXISTS correlation_dispositions (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	group_id TEXT NOT NULL,
+	group_type TEXT NOT NULL CHECK (
+		group_type IN ('link', 'domain', 'sender', 'content', 'crypto_address')
+	),
+	matcher_version INTEGER NOT NULL DEFAULT 1,
+	version INTEGER NOT NULL DEFAULT 1,
+	status TEXT NOT NULL CHECK (
+		status IN ('pending', 'reviewed', 'ignored', 'recheck')
+	),
+	note TEXT NOT NULL DEFAULT '',
+	disposed_by TEXT NOT NULL,
+	disposed_at TEXT NOT NULL,
+	UNIQUE (group_id, matcher_version, version),
+	CHECK (length(group_id) BETWEEN 1 AND 80),
+	CHECK (length(disposed_by) BETWEEN 1 AND 64),
+	CHECK (length(note) <= 4000),
+	CHECK (version >= 1),
+	CHECK (matcher_version >= 1)
+);
+CREATE INDEX IF NOT EXISTS correlation_dispositions_group_idx
+	ON correlation_dispositions(group_id, id DESC);
+CREATE TRIGGER IF NOT EXISTS correlation_dispositions_no_update
+BEFORE UPDATE ON correlation_dispositions
+BEGIN
+	SELECT RAISE(ABORT, 'correlation dispositions are append-only');
+END;
+CREATE TRIGGER IF NOT EXISTS correlation_dispositions_no_delete
+BEFORE DELETE ON correlation_dispositions
+BEGIN
+	SELECT RAISE(ABORT, 'correlation dispositions are append-only');
+END;
 CREATE TABLE IF NOT EXISTS pending_message_deletions (
 	account_id INTEGER NOT NULL,
 	peer_type TEXT NOT NULL,
@@ -1057,7 +1090,77 @@ HAVING MAX(last_message_id) > 0
 ON CONFLICT(account_id, peer_type, peer_id) DO NOTHING`); err != nil {
 		return fmt.Errorf("seed monitor checkpoints: %w", err)
 	}
+	if err := s.migrateCorrelationDispositions(ctx); err != nil {
+		return err
+	}
 	return nil
+}
+
+func (s *Service) migrateCorrelationDispositions(ctx context.Context) error {
+	columns, err := s.columnNames(ctx, "correlation_dispositions")
+	if err != nil {
+		return err
+	}
+	if _, exists := columns["matcher_version"]; !exists {
+		if err := s.ensureColumn(
+			ctx,
+			"correlation_dispositions",
+			"matcher_version",
+			"matcher_version INTEGER NOT NULL DEFAULT 1",
+		); err != nil {
+			return err
+		}
+	}
+	if _, exists := columns["version"]; !exists {
+		if err := s.ensureColumn(
+			ctx,
+			"correlation_dispositions",
+			"version",
+			"version INTEGER NOT NULL DEFAULT 1",
+		); err != nil {
+			return err
+		}
+	}
+	if _, err := s.db.ExecContext(ctx, `
+CREATE UNIQUE INDEX IF NOT EXISTS correlation_dispositions_version_idx
+	ON correlation_dispositions(group_id, matcher_version, version)`); err != nil {
+		return fmt.Errorf("create correlation disposition version index: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) columnNames(ctx context.Context, table string) (map[string]struct{}, error) {
+	rows, err := s.db.QueryContext(ctx, "PRAGMA table_info("+table+")")
+	if err != nil {
+		return nil, fmt.Errorf("inspect %s schema: %w", table, err)
+	}
+	defer func() { _ = rows.Close() }()
+	columns := make(map[string]struct{})
+	for rows.Next() {
+		var (
+			index      int
+			name       string
+			columnType string
+			notNull    int
+			defaultVal sql.NullString
+			primaryKey int
+		)
+		if err := rows.Scan(
+			&index,
+			&name,
+			&columnType,
+			&notNull,
+			&defaultVal,
+			&primaryKey,
+		); err != nil {
+			return nil, fmt.Errorf("scan %s schema: %w", table, err)
+		}
+		columns[name] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate %s schema: %w", table, err)
+	}
+	return columns, nil
 }
 
 func (s *Service) rebuildFailureWindowBatchTable(ctx context.Context) error {

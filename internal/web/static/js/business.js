@@ -23,6 +23,12 @@
     domain: {label: "相同域名", icon: "activity"},
     sender: {label: "相同发送者", icon: "user-round"},
   };
+  const correlationStatusLabels = {
+    pending: "待核查",
+    reviewed: "已核查",
+    ignored: "忽略",
+    recheck: "需复核",
+  };
   const countryCodes = [
     "+886", "+852", "+853", "+971", "+966", "+972", "+351",
     "+358", "+353", "+420", "+421", "+385", "+386", "+381", "+380",
@@ -2970,8 +2976,41 @@
     const warning = document.querySelector("[data-correlation-warning]");
     const days = document.querySelector("[data-correlation-days]");
     const type = document.querySelector("[data-correlation-type]");
+    const dispositionNotice = document.querySelector("[data-correlation-disposition-notice]");
+    const dispositionDialog = document.getElementById("correlation-disposition-dialog");
+    const dispositionForm = document.querySelector("[data-correlation-disposition-form]");
+    const dispositionFormNotice = document.querySelector(
+      "[data-correlation-disposition-form-notice]",
+    );
     let accounts = [];
+    let permissions = new Set();
     let requestID = 0;
+
+    const openDisposition = (group) => {
+      if (!dispositionForm || !dispositionDialog) {
+        return;
+      }
+      dispositionForm.reset();
+      showNotice(dispositionFormNotice);
+      dispositionForm.elements.namedItem("group_id").value = group.id || "";
+      dispositionForm.elements.namedItem("group_type").value = group.type || "";
+      dispositionForm.elements.namedItem("days").value = String(days?.value || "30");
+      dispositionForm.elements.namedItem("expected_version").value = String(
+        group.disposition?.version || 0,
+      );
+      dispositionForm.elements.namedItem("matcher_version").value = String(
+        group.matcher_version || group.disposition?.matcher_version || 1,
+      );
+      dispositionForm.elements.namedItem("status").value =
+        group.disposition?.status || "reviewed";
+      dispositionForm.elements.namedItem("note").value = group.disposition?.note || "";
+      setText(
+        "[data-correlation-disposition-match]",
+        `${correlationTypeDetails[group.type]?.label || "关联线索"} · ${group.match || "未命名线索"}`,
+      );
+      dispositionDialog.showModal();
+      dispositionForm.elements.namedItem("status")?.focus();
+    };
 
     const renderSource = (source) => {
       const account = accounts.find((item) => Number(item.id) === Number(source.account_id));
@@ -3038,6 +3077,37 @@
           `${group.confidence_label || "低"}置信度`,
         ),
       );
+      const disposition = element("div", "correlation-disposition");
+      const currentStatus = group.disposition?.status || "pending";
+      const status = element(
+        "span",
+        currentStatus === "ignored"
+          ? "badge badge-neutral"
+          : currentStatus === "recheck"
+            ? "badge badge-orange"
+            : currentStatus === "reviewed"
+              ? "badge badge-green"
+              : "badge badge-blue",
+        correlationStatusLabels[currentStatus] || currentStatus,
+      );
+      disposition.append(status);
+      if (group.disposition?.note) {
+        disposition.append(element(
+          "small",
+          "",
+          `${group.disposition.note} · ${group.disposition.disposed_by || "未知"} · ${formatDate(group.disposition.disposed_at)}`,
+        ));
+      }
+      if (permissions.has("case:write")) {
+        const action = element(
+          "button",
+          "text-button",
+          group.disposition ? "更新处置" : "记录处置",
+        );
+        action.type = "button";
+        action.addEventListener("click", () => openDisposition(group));
+        disposition.append(action);
+      }
       const sources = element("div", "business-compact-list");
       (Array.isArray(group.sources) ? group.sources : []).forEach((source) => {
         sources.append(renderSource(source));
@@ -3045,7 +3115,7 @@
       if (group.sources_truncated) {
         sources.append(createEmptyCopy("来源较多，仅显示最近记录。"));
       }
-      card.append(heading, sources);
+      card.append(heading, disposition, sources);
       return card;
     };
 
@@ -3096,9 +3166,67 @@
       ?.addEventListener("click", load);
     days?.addEventListener("change", load);
     type?.addEventListener("change", load);
-    loadAccounts()
-      .then((items) => {
+    document.querySelectorAll("[data-correlation-disposition-close]")
+      .forEach((button) => {
+        button.addEventListener("click", () => {
+          if (dispositionDialog?.open) {
+            dispositionDialog.close();
+          }
+        });
+      });
+    dispositionDialog?.addEventListener("click", (event) => {
+      if (event.target === dispositionDialog) {
+        dispositionDialog.close();
+      }
+    });
+    dispositionForm?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const data = new FormData(dispositionForm);
+      const submit = dispositionForm.querySelector('button[type="submit"]');
+      const status = String(data.get("status") || "").trim();
+      if (!correlationStatusLabels[status]) {
+        showNotice(dispositionFormNotice, "处置状态无效。", true);
+        return;
+      }
+      submit.disabled = true;
+      showNotice(dispositionFormNotice);
+      showNotice(dispositionNotice);
+      try {
+        await api(
+          `/api/v1/correlations/${encodeURIComponent(String(data.get("group_id") || ""))}/disposition`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              type: String(data.get("group_type") || ""),
+              days: Number(data.get("days")),
+              expected_version: Number(data.get("expected_version")),
+              matcher_version: Number(data.get("matcher_version")),
+              status,
+              note: String(data.get("note") || "").trim(),
+            }),
+          },
+        );
+        dispositionDialog?.close();
+        showToast("关联线索处置已保存");
+        await load();
+      } catch (requestError) {
+        const message = requestError?.code === "correlation_version_conflict"
+          ? "该线索已被其他操作更新，请关闭窗口后刷新再处置。"
+          : requestError.message;
+        showNotice(dispositionFormNotice, message, true);
+      } finally {
+        submit.disabled = false;
+      }
+    });
+    Promise.all([
+      loadAccounts(),
+      api("/api/v1/auth/session"),
+    ])
+      .then(([items, session]) => {
         accounts = items;
+        permissions = new Set(
+          Array.isArray(session?.permissions) ? session.permissions : [],
+        );
         load();
       })
       .catch(() => load());

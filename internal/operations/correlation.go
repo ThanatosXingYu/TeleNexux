@@ -28,7 +28,21 @@ const (
 
 var correlationURLPattern = regexp.MustCompile("(?i)https?://[^\\s<>\"'`]+")
 
-var ErrInvalidCorrelationQuery = errors.New("invalid correlation query")
+var (
+	ErrInvalidCorrelationQuery       = errors.New("invalid correlation query")
+	ErrInvalidCorrelationDisposition = errors.New("invalid correlation disposition")
+	ErrCorrelationGroupNotFound      = errors.New("correlation group not found")
+	ErrCorrelationVersionConflict    = errors.New("correlation disposition version conflict")
+)
+
+const (
+	CorrelationMatcherVersion = 1
+
+	CorrelationPending  = "pending"
+	CorrelationReviewed = "reviewed"
+	CorrelationIgnored  = "ignored"
+	CorrelationRecheck  = "recheck"
+)
 
 type CorrelationQuery struct {
 	Days  int
@@ -50,19 +64,40 @@ type CorrelationSource struct {
 }
 
 type CorrelationGroup struct {
-	ID               string              `json:"id"`
-	Type             string              `json:"type"`
-	Match            string              `json:"match"`
-	Confidence       float64             `json:"confidence"`
-	ConfidenceLabel  string              `json:"confidence_label"`
-	ConfidenceReason string              `json:"confidence_reason"`
-	Network          string              `json:"network,omitempty"`
-	NetworkLabel     string              `json:"network_label,omitempty"`
-	ExplorerURL      string              `json:"explorer_url,omitempty"`
-	AccountCount     int                 `json:"account_count"`
-	SourceCount      int                 `json:"source_count"`
-	Sources          []CorrelationSource `json:"sources"`
-	SourcesTruncated bool                `json:"sources_truncated"`
+	ID               string                  `json:"id"`
+	Type             string                  `json:"type"`
+	MatcherVersion   int                     `json:"matcher_version"`
+	Match            string                  `json:"match"`
+	Confidence       float64                 `json:"confidence"`
+	ConfidenceLabel  string                  `json:"confidence_label"`
+	ConfidenceReason string                  `json:"confidence_reason"`
+	Network          string                  `json:"network,omitempty"`
+	NetworkLabel     string                  `json:"network_label,omitempty"`
+	ExplorerURL      string                  `json:"explorer_url,omitempty"`
+	AccountCount     int                     `json:"account_count"`
+	SourceCount      int                     `json:"source_count"`
+	Sources          []CorrelationSource     `json:"sources"`
+	SourcesTruncated bool                    `json:"sources_truncated"`
+	Disposition      *CorrelationDisposition `json:"disposition,omitempty"`
+}
+
+type CorrelationDisposition struct {
+	Version        int       `json:"version"`
+	MatcherVersion int       `json:"matcher_version"`
+	Status         string    `json:"status"`
+	Note           string    `json:"note"`
+	DisposedBy     string    `json:"disposed_by"`
+	DisposedAt     time.Time `json:"disposed_at"`
+}
+
+type CorrelationDispositionInput struct {
+	GroupID         string
+	Type            string
+	Days            int
+	ExpectedVersion int
+	MatcherVersion  int
+	Status          string
+	Note            string
 }
 
 type CorrelationAnalysis struct {
@@ -103,6 +138,14 @@ type correlationMatch struct {
 func (s *Service) AnalyzeCorrelations(
 	ctx context.Context,
 	input CorrelationQuery,
+) (CorrelationAnalysis, error) {
+	return s.analyzeCorrelations(ctx, input, true)
+}
+
+func (s *Service) analyzeCorrelations(
+	ctx context.Context,
+	input CorrelationQuery,
+	includeDispositions bool,
 ) (CorrelationAnalysis, error) {
 	windowDays, types, limit, err := normalizeCorrelationQuery(input)
 	if err != nil {
@@ -147,6 +190,11 @@ LIMIT ?`,
 	if len(groups) > limit {
 		groups = groups[:limit]
 	}
+	if includeDispositions {
+		if err := s.attachCorrelationDispositions(ctx, groups); err != nil {
+			return CorrelationAnalysis{}, err
+		}
+	}
 	return CorrelationAnalysis{
 		WindowDays:    windowDays,
 		Since:         since,
@@ -159,6 +207,205 @@ LIMIT ?`,
 		Groups:        groups,
 		GoverningNote: correlationCaveat,
 	}, nil
+}
+
+func (s *Service) RecordCorrelationDisposition(
+	ctx context.Context,
+	input CorrelationDispositionInput,
+	actor string,
+) (CorrelationDisposition, error) {
+	input.GroupID = strings.TrimSpace(input.GroupID)
+	if input.GroupID == "" || len(input.GroupID) > 80 {
+		return CorrelationDisposition{}, fmt.Errorf(
+			"%w: invalid group id",
+			ErrInvalidCorrelationDisposition,
+		)
+	}
+	input.Type = strings.ToLower(strings.TrimSpace(input.Type))
+	switch input.Type {
+	case CorrelationLink, CorrelationDomain, CorrelationSender, CorrelationContent, CorrelationCrypto:
+	default:
+		return CorrelationDisposition{}, fmt.Errorf(
+			"%w: unsupported group type",
+			ErrInvalidCorrelationDisposition,
+		)
+	}
+	if input.MatcherVersion != CorrelationMatcherVersion {
+		return CorrelationDisposition{}, fmt.Errorf(
+			"%w: matcher version is stale",
+			ErrInvalidCorrelationDisposition,
+		)
+	}
+	input.Status = strings.ToLower(strings.TrimSpace(input.Status))
+	switch input.Status {
+	case CorrelationPending, CorrelationReviewed, CorrelationIgnored, CorrelationRecheck:
+	default:
+		return CorrelationDisposition{}, fmt.Errorf(
+			"%w: unsupported status",
+			ErrInvalidCorrelationDisposition,
+		)
+	}
+	input.Note = strings.Join(strings.Fields(input.Note), " ")
+	if utf8.RuneCountInString(input.Note) > 4000 {
+		return CorrelationDisposition{}, fmt.Errorf(
+			"%w: note is too long",
+			ErrInvalidCorrelationDisposition,
+		)
+	}
+	actor = strings.TrimSpace(actor)
+	if actor == "" || utf8.RuneCountInString(actor) > 64 {
+		return CorrelationDisposition{}, fmt.Errorf(
+			"%w: actor is invalid",
+			ErrInvalidCorrelationDisposition,
+		)
+	}
+	if input.Days < 1 || input.Days > 90 {
+		return CorrelationDisposition{}, fmt.Errorf(
+			"%w: days must be between 1 and 90",
+			ErrInvalidCorrelationDisposition,
+		)
+	}
+	analysis, err := s.analyzeCorrelations(ctx, CorrelationQuery{
+		Days:  input.Days,
+		Types: []string{input.Type},
+		Limit: 100,
+	}, false)
+	if err != nil {
+		return CorrelationDisposition{}, err
+	}
+	validGroup := false
+	for _, group := range analysis.Groups {
+		if group.ID == input.GroupID && group.Type == input.Type {
+			validGroup = true
+			break
+		}
+	}
+	if !validGroup {
+		return CorrelationDisposition{}, ErrCorrelationGroupNotFound
+	}
+	if input.ExpectedVersion < 0 {
+		return CorrelationDisposition{}, fmt.Errorf(
+			"%w: expected version must not be negative",
+			ErrInvalidCorrelationDisposition,
+		)
+	}
+	disposedAt := s.now().UTC()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return CorrelationDisposition{}, fmt.Errorf("begin correlation disposition: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var currentVersion int
+	if err := tx.QueryRowContext(ctx, `
+SELECT COALESCE(MAX(version), 0)
+FROM correlation_dispositions
+WHERE group_id = ? AND matcher_version = ?`,
+		input.GroupID,
+		input.MatcherVersion,
+	).Scan(&currentVersion); err != nil {
+		return CorrelationDisposition{}, fmt.Errorf("read correlation disposition version: %w", err)
+	}
+	if currentVersion != input.ExpectedVersion {
+		return CorrelationDisposition{}, ErrCorrelationVersionConflict
+	}
+	nextVersion := currentVersion + 1
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO correlation_dispositions (
+	group_id, group_type, matcher_version, version, status, note, disposed_by, disposed_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		input.GroupID,
+		input.Type,
+		input.MatcherVersion,
+		nextVersion,
+		input.Status,
+		input.Note,
+		actor,
+		disposedAt.Format(time.RFC3339Nano),
+	); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			return CorrelationDisposition{}, ErrCorrelationVersionConflict
+		}
+		return CorrelationDisposition{}, fmt.Errorf("record correlation disposition: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return CorrelationDisposition{}, fmt.Errorf("commit correlation disposition: %w", err)
+	}
+	return CorrelationDisposition{
+		Version:        nextVersion,
+		MatcherVersion: input.MatcherVersion,
+		Status:         input.Status,
+		Note:           input.Note,
+		DisposedBy:     actor,
+		DisposedAt:     disposedAt,
+	}, nil
+}
+
+func (s *Service) attachCorrelationDispositions(
+	ctx context.Context,
+	groups []CorrelationGroup,
+) error {
+	if len(groups) == 0 {
+		return nil
+	}
+	ids := make([]any, 0, len(groups))
+	placeholders := make([]string, 0, len(groups))
+	for _, group := range groups {
+		ids = append(ids, group.ID)
+		placeholders = append(placeholders, "?")
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT d.group_id, d.matcher_version, d.version, d.status, d.note, d.disposed_by, d.disposed_at
+FROM correlation_dispositions d
+JOIN (
+	SELECT group_id, matcher_version, MAX(version) AS latest_version
+	FROM correlation_dispositions
+	WHERE group_id IN (`+strings.Join(placeholders, ",")+`)
+		AND matcher_version = ?
+	GROUP BY group_id, matcher_version
+) latest ON latest.group_id = d.group_id
+	AND latest.matcher_version = d.matcher_version
+	AND latest.latest_version = d.version`,
+		append(ids, CorrelationMatcherVersion)...,
+	)
+	if err != nil {
+		return fmt.Errorf("load correlation dispositions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	latest := make(map[string]CorrelationDisposition, len(groups))
+	for rows.Next() {
+		var (
+			groupID     string
+			disposition CorrelationDisposition
+			disposedAt  string
+		)
+		if err := rows.Scan(
+			&groupID,
+			&disposition.MatcherVersion,
+			&disposition.Version,
+			&disposition.Status,
+			&disposition.Note,
+			&disposition.DisposedBy,
+			&disposedAt,
+		); err != nil {
+			return fmt.Errorf("scan correlation disposition: %w", err)
+		}
+		parsed, err := time.Parse(time.RFC3339Nano, disposedAt)
+		if err != nil {
+			return fmt.Errorf("parse correlation disposition time: %w", err)
+		}
+		disposition.DisposedAt = parsed
+		latest[groupID] = disposition
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate correlation dispositions: %w", err)
+	}
+	for index := range groups {
+		if disposition, ok := latest[groups[index].ID]; ok {
+			copy := disposition
+			groups[index].Disposition = &copy
+		}
+	}
+	return nil
 }
 
 func normalizeCorrelationQuery(
@@ -260,6 +507,7 @@ func accumulateCorrelations(
 					group: CorrelationGroup{
 						ID:               correlationGroupID(groupKey),
 						Type:             match.kind,
+						MatcherVersion:   CorrelationMatcherVersion,
 						Match:            truncate(match.display, 240),
 						Confidence:       match.confidence,
 						ConfidenceLabel:  match.label,

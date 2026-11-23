@@ -4292,6 +4292,164 @@ func TestCorrelationAnalysisAPIReturnsTraceableGroups(t *testing.T) {
 	}
 }
 
+func TestCorrelationDispositionAPIPersistsVersionedReview(t *testing.T) {
+	ctx := context.Background()
+	operationsService, err := operations.Open(
+		ctx,
+		filepath.Join(t.TempDir(), "correlation-disposition-api.db"),
+	)
+	if err != nil {
+		t.Fatalf("open operations service: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := operationsService.Close(); err != nil {
+			t.Errorf("close operations service: %v", err)
+		}
+	})
+	for _, accountID := range []int64{1, 2} {
+		if _, err := operationsService.IngestBatch(ctx, operations.IngestBatchInput{
+			BatchID:         fmt.Sprintf("correlation-disposition-%d", accountID),
+			Source:          "test",
+			AccountID:       accountID,
+			PeerType:        "chat",
+			PeerID:          500 + accountID,
+			PeerTitle:       "Operations",
+			CheckpointAfter: 701,
+			Complete:        true,
+			Messages: []operations.MessageRecord{{
+				AccountID: accountID,
+				PeerType:  "chat",
+				PeerID:    500 + accountID,
+				PeerTitle: "Operations",
+				MessageID: 701,
+				Sender:    "Alice",
+				Text:      "shared lead https://example.com/lead?id=9",
+				SentAt:    time.Now().UTC(),
+			}},
+		}); err != nil {
+			t.Fatalf("seed account %d: %v", accountID, err)
+		}
+	}
+	manager, _, _ := testAuthentication()
+	if _, err := manager.CreateUser("correlation-operator", "operator-password", auth.RoleOperator); err != nil {
+		t.Fatalf("create operator user: %v", err)
+	}
+	operatorToken, operatorSession, err := manager.CreateUserSession(
+		"correlation-operator",
+		auth.RoleOperator,
+	)
+	if err != nil {
+		t.Fatalf("create operator session: %v", err)
+	}
+	if _, err := manager.CreateUser("correlation-viewer", "viewer-password", auth.RoleViewer); err != nil {
+		t.Fatalf("create viewer user: %v", err)
+	}
+	viewerToken, viewerSession, err := manager.CreateUserSession(
+		"correlation-viewer",
+		auth.RoleViewer,
+	)
+	if err != nil {
+		t.Fatalf("create viewer session: %v", err)
+	}
+	webHandler, err := web.New()
+	if err != nil {
+		t.Fatalf("create web handler: %v", err)
+	}
+	newHandler := func(token, csrf string) authenticatedTestHandler {
+		return authenticatedTestHandler{
+			next: New(
+				nil,
+				nil,
+				nil,
+				nil,
+				manager,
+				webHandler.Handler(),
+				slog.New(slog.NewTextHandler(io.Discard, nil)),
+				nil,
+				operationsService,
+				nil,
+			).Handler(),
+			token: token,
+			csrf:  csrf,
+		}
+	}
+	analysis, err := operationsService.AnalyzeCorrelations(ctx, operations.CorrelationQuery{
+		Days:  30,
+		Types: []string{operations.CorrelationLink},
+		Limit: 10,
+	})
+	if err != nil || len(analysis.Groups) != 1 {
+		t.Fatalf("AnalyzeCorrelations() = %+v, error = %v", analysis, err)
+	}
+	group := analysis.Groups[0]
+	payload := fmt.Sprintf(
+		`{"type":%q,"days":30,"expected_version":0,"matcher_version":%d,"status":%q,"note":"核查来源"}`,
+		group.Type,
+		operations.CorrelationMatcherVersion,
+		operations.CorrelationReviewed,
+	)
+	operatorHandler := newHandler(operatorToken, operatorSession.CSRF)
+	recorder := httptest.NewRecorder()
+	operatorHandler.ServeHTTP(recorder, httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/correlations/"+group.ID+"/disposition",
+		strings.NewReader(payload),
+	))
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("operator disposition status = %d; body: %s",
+			recorder.Code, recorder.Body.String())
+	}
+	var created struct {
+		Disposition operations.CorrelationDisposition `json:"disposition"`
+	}
+	if err := json.NewDecoder(recorder.Body).Decode(&created); err != nil {
+		t.Fatalf("decode disposition: %v", err)
+	}
+	if created.Disposition.Version != 1 ||
+		created.Disposition.DisposedBy != "correlation-operator" {
+		t.Fatalf("created disposition = %+v", created.Disposition)
+	}
+	viewerHandler := newHandler(viewerToken, viewerSession.CSRF)
+	viewerRecorder := httptest.NewRecorder()
+	viewerHandler.ServeHTTP(viewerRecorder, httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/correlations/"+group.ID+"/disposition",
+		strings.NewReader(payload),
+	))
+	if viewerRecorder.Code != http.StatusForbidden {
+		t.Fatalf("viewer disposition status = %d; body: %s",
+			viewerRecorder.Code, viewerRecorder.Body.String())
+	}
+	conflictRecorder := httptest.NewRecorder()
+	operatorHandler.ServeHTTP(conflictRecorder, httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/correlations/"+group.ID+"/disposition",
+		strings.NewReader(payload),
+	))
+	if conflictRecorder.Code != http.StatusConflict {
+		t.Fatalf("conflict disposition status = %d; body: %s",
+			conflictRecorder.Code, conflictRecorder.Body.String())
+	}
+	auditPage, err := operationsService.ListAuditEvents(ctx, operations.AuditFilter{
+		ResourceType: "correlation",
+		ResourceID:   group.ID,
+		Limit:        10,
+	})
+	if err != nil || len(auditPage.Items) == 0 {
+		t.Fatalf("correlation disposition audit = %+v, error = %v", auditPage, err)
+	}
+	foundOperatorSuccess := false
+	for _, item := range auditPage.Items {
+		if item.Actor == "correlation-operator" && item.Outcome == "success" {
+			foundOperatorSuccess = true
+			break
+		}
+	}
+	if !foundOperatorSuccess {
+		t.Fatalf("correlation disposition audit = %+v, missing operator success", auditPage)
+	}
+}
+
 func TestRetentionAndLegalHoldAPI(t *testing.T) {
 	ctx := context.Background()
 	operationsService, err := operations.Open(

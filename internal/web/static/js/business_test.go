@@ -112,6 +112,12 @@ func TestBusinessScriptUsesAuthenticatedAPIs(t *testing.T) {
 		`evidence_event_id`,
 		`crypto_address`,
 		`explorer_url`,
+		`matcher_version`,
+		`/api/v1/correlations/${encodeURIComponent(String(data.get("group_id") || ""))}/disposition`,
+		`expected_version`,
+		`correlation_version_conflict`,
+		`data-correlation-disposition-form`,
+		`data-correlation-disposition-dialog`,
 		`/api/v1/reports?days=`,
 		`compare_by_day`,
 		`previous_total`,
@@ -143,6 +149,7 @@ func TestBusinessScriptUsesAuthenticatedAPIs(t *testing.T) {
 		"insertAdjacentHTML",
 		"eval(",
 		"document.write(",
+		"window.prompt",
 	} {
 		if strings.Contains(script, forbidden) {
 			t.Errorf("business.js must not use %q", forbidden)

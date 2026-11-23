@@ -36,6 +36,7 @@
   <p class="muted" data-correlation-note>
     关联结果仅用于发现线索，不代表账号属于同一自然人或组织。
   </p>
+  <p class="form-notice" data-correlation-disposition-notice hidden></p>
   <p class="form-notice form-notice-error" data-correlation-warning hidden></p>
   <div class="business-list" data-correlation-list></div>
   <div class="empty-state compact" data-correlation-empty hidden>
@@ -45,6 +46,48 @@
   </div>
   <p class="form-notice form-notice-error" data-correlation-error hidden></p>
 </section>
+
+<dialog class="account-dialog business-dialog" id="correlation-disposition-dialog"
+  aria-labelledby="correlation-disposition-title">
+  <form class="dialog-card" data-correlation-disposition-form>
+    <header class="dialog-header">
+      <div>
+        <p class="eyebrow">人工核查</p>
+        <h2 id="correlation-disposition-title">记录线索处置</h2>
+      </div>
+      <button class="tool-button" type="button" data-correlation-disposition-close
+        aria-label="关闭线索处置">
+        <span class="icon icon-x" aria-hidden="true"></span>
+      </button>
+    </header>
+    <p class="muted" data-correlation-disposition-match></p>
+    <input name="group_id" type="hidden">
+    <input name="group_type" type="hidden">
+    <input name="days" type="hidden">
+    <input name="expected_version" type="hidden" value="0">
+    <input name="matcher_version" type="hidden">
+    <label class="field">
+      <span>处置状态</span>
+      <select name="status">
+        <option value="reviewed">已核查</option>
+        <option value="recheck">需复核</option>
+        <option value="ignored">忽略</option>
+        <option value="pending">待核查</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>核查备注</span>
+      <textarea name="note" rows="5" maxlength="4000"
+        placeholder="记录核查过程和判断依据，可选"></textarea>
+    </label>
+    <p class="form-notice" data-correlation-disposition-form-notice hidden></p>
+    <div class="dialog-actions">
+      <button class="button button-secondary" type="button"
+        data-correlation-disposition-close>取消</button>
+      <button class="button button-primary" type="submit">保存处置</button>
+    </div>
+  </form>
+</dialog>
 
 <div class="account-toast" data-business-toast role="status" aria-live="polite" hidden></div>
 {{end}}
