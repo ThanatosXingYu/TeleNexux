@@ -112,6 +112,11 @@ func TestRolePermissionMatrix(t *testing.T) {
 		{"viewer operate chat", RoleViewer, PermissionChatOperate, false},
 		{"viewer refresh account", RoleViewer, PermissionAccountWrite, false},
 		{"viewer auth telegram", RoleViewer, PermissionTelegramAuth, false},
+		{"operator read case", RoleOperator, PermissionCaseRead, true},
+		{"operator write case", RoleOperator, PermissionCaseWrite, true},
+		{"viewer read case", RoleViewer, PermissionCaseRead, true},
+		{"viewer write case", RoleViewer, PermissionCaseWrite, false},
+		{"unknown case permission", RoleAdministrator, "case:unknown", false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

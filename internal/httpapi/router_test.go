@@ -3084,6 +3084,179 @@ func TestMonitorAlertUpdateUsesAuthenticatedActor(t *testing.T) {
 	}
 }
 
+func TestInvestigationCaseAPIUsesAuditedActorAndScopedPermissions(t *testing.T) {
+	ctx := context.Background()
+	operationsService, err := operations.Open(
+		ctx,
+		filepath.Join(t.TempDir(), "cases-api.db"),
+	)
+	if err != nil {
+		t.Fatalf("operations.Open() error = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := operationsService.Close(); err != nil {
+			t.Errorf("operations.Close() error = %v", err)
+		}
+	})
+	manager, adminToken, adminCSRF := testAuthentication()
+	if _, err := manager.CreateUser("case-viewer", "tiny7", auth.RoleViewer); err != nil {
+		t.Fatalf("CreateUser(viewer) error = %v", err)
+	}
+	viewerToken, viewer, err := manager.CreateUserSession("case-viewer", auth.RoleViewer)
+	if err != nil {
+		t.Fatalf("CreateUserSession(viewer) error = %v", err)
+	}
+	webHandler, err := web.New()
+	if err != nil {
+		t.Fatalf("web.New() error = %v", err)
+	}
+	handler := New(
+		&fakeAccountService{},
+		&fakeTelegramAuthService{},
+		nil,
+		nil,
+		manager,
+		webHandler.Handler(),
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		nil,
+		operationsService,
+		nil,
+	).Handler()
+	admin := authenticatedTestHandler{next: handler, token: adminToken, csrf: adminCSRF}
+	viewerHandler := authenticatedTestHandler{
+		next:  handler,
+		token: viewerToken,
+		csrf:  viewer.CSRF,
+	}
+
+	createRequest := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/cases",
+		strings.NewReader(`{
+			"title":"Case API",
+			"owner":"analyst",
+			"summary":"traceable references"
+		}`),
+	)
+	createRequest.Header.Set("Content-Type", "application/json")
+	createRecorder := httptest.NewRecorder()
+	admin.ServeHTTP(createRecorder, createRequest)
+	if createRecorder.Code != http.StatusCreated {
+		t.Fatalf("create status = %d; body: %s",
+			createRecorder.Code, createRecorder.Body.String())
+	}
+	var mutation operations.CaseMutation
+	if err := json.NewDecoder(createRecorder.Body).Decode(&mutation); err != nil {
+		t.Fatalf("decode create response: %v", err)
+	}
+	if mutation.Case.ID <= 0 || mutation.Case.Title != "Case API" ||
+		mutation.Case.CreatedBy != "admin" {
+		t.Fatalf("created case = %+v", mutation.Case)
+	}
+
+	listRequest := httptest.NewRequest(http.MethodGet, "/api/v1/cases", nil)
+	listRecorder := httptest.NewRecorder()
+	viewerHandler.ServeHTTP(listRecorder, listRequest)
+	if listRecorder.Code != http.StatusOK ||
+		!strings.Contains(listRecorder.Body.String(), `"title":"Case API"`) {
+		t.Fatalf("viewer list = %d %s", listRecorder.Code, listRecorder.Body.String())
+	}
+	detailRequest := httptest.NewRequest(
+		http.MethodGet,
+		fmt.Sprintf("/api/v1/cases/%d", mutation.Case.ID),
+		nil,
+	)
+	detailRecorder := httptest.NewRecorder()
+	viewerHandler.ServeHTTP(detailRecorder, detailRequest)
+	if detailRecorder.Code != http.StatusOK ||
+		!strings.Contains(detailRecorder.Body.String(), `"created"`) {
+		t.Fatalf("viewer detail = %d %s", detailRecorder.Code, detailRecorder.Body.String())
+	}
+
+	writeRequest := httptest.NewRequest(
+		http.MethodPatch,
+		fmt.Sprintf("/api/v1/cases/%d", mutation.Case.ID),
+		strings.NewReader(`{"expected_version":1,"owner":"viewer"}`),
+	)
+	writeRequest.Header.Set("Content-Type", "application/json")
+	writeRecorder := httptest.NewRecorder()
+	viewerHandler.ServeHTTP(writeRecorder, writeRequest)
+	if writeRecorder.Code != http.StatusForbidden ||
+		!strings.Contains(writeRecorder.Body.String(), `"code":"permission_denied"`) {
+		t.Fatalf("viewer update = %d %s", writeRecorder.Code, writeRecorder.Body.String())
+	}
+
+	updateRequest := httptest.NewRequest(
+		http.MethodPatch,
+		fmt.Sprintf("/api/v1/cases/%d", mutation.Case.ID),
+		strings.NewReader(`{
+			"expected_version":1,
+			"owner":"operator",
+			"note":"assigned"
+		}`),
+	)
+	updateRequest.Header.Set("Content-Type", "application/json")
+	updateRecorder := httptest.NewRecorder()
+	admin.ServeHTTP(updateRecorder, updateRequest)
+	if updateRecorder.Code != http.StatusOK {
+		t.Fatalf("admin update = %d %s",
+			updateRecorder.Code, updateRecorder.Body.String())
+	}
+	staleRequest := httptest.NewRequest(
+		http.MethodPatch,
+		fmt.Sprintf("/api/v1/cases/%d", mutation.Case.ID),
+		strings.NewReader(`{"expected_version":1,"owner":"stale"}`),
+	)
+	staleRequest.Header.Set("Content-Type", "application/json")
+	staleRecorder := httptest.NewRecorder()
+	admin.ServeHTTP(staleRecorder, staleRequest)
+	if staleRecorder.Code != http.StatusConflict ||
+		!strings.Contains(staleRecorder.Body.String(), `"code":"case_version_conflict"`) {
+		t.Fatalf("stale update = %d %s",
+			staleRecorder.Code, staleRecorder.Body.String())
+	}
+
+	eventRequest := httptest.NewRequest(
+		http.MethodPost,
+		fmt.Sprintf("/api/v1/cases/%d/events", mutation.Case.ID),
+		strings.NewReader(`{"action":"conclusion","note":"manual review complete"}`),
+	)
+	eventRequest.Header.Set("Content-Type", "application/json")
+	eventRecorder := httptest.NewRecorder()
+	admin.ServeHTTP(eventRecorder, eventRequest)
+	if eventRecorder.Code != http.StatusCreated {
+		t.Fatalf("append event = %d %s",
+			eventRecorder.Code, eventRecorder.Body.String())
+	}
+
+	auditPage, err := operationsService.ListAuditEvents(ctx, operations.AuditFilter{
+		ResourceType: "case",
+		ResourceID:   strconv.FormatInt(mutation.Case.ID, 10),
+		Limit:        20,
+	})
+	if err != nil {
+		t.Fatalf("ListAuditEvents() error = %v", err)
+	}
+	if len(auditPage.Items) < 4 {
+		t.Fatalf("case audit items = %+v", auditPage.Items)
+	}
+	for _, item := range auditPage.Items {
+		if strings.Contains(item.Route, "Case API") ||
+			strings.Contains(item.Route, "traceable") ||
+			strings.Contains(item.Route, "manual review") {
+			t.Fatalf("case content leaked into audit route: %+v", item)
+		}
+	}
+
+	casePageRequest := httptest.NewRequest(http.MethodGet, "/cases", nil)
+	casePageRecorder := httptest.NewRecorder()
+	viewerHandler.ServeHTTP(casePageRecorder, casePageRequest)
+	if casePageRecorder.Code != http.StatusOK {
+		t.Fatalf("viewer case page = %d %s",
+			casePageRecorder.Code, casePageRecorder.Body.String())
+	}
+}
+
 func TestAuthenticatedAPIAccessIsAudited(t *testing.T) {
 	ctx := context.Background()
 	operationsService, err := operations.Open(

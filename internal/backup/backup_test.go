@@ -67,6 +67,9 @@ func TestCreateVerifyAndDrillBackup(t *testing.T) {
 		report.TableCounts["indexed_messages_fts"] != 1 ||
 		report.TableCounts["ingestion_batches"] != 1 ||
 		report.TableCounts["evidence_events"] != 1 ||
+		report.TableCounts["cases"] != 1 ||
+		report.TableCounts["case_events"] != 2 ||
+		report.TableCounts["case_references"] != 1 ||
 		report.TableCounts["monitor_rules"] != 0 ||
 		report.TableCounts["legal_holds"] != 1 {
 		t.Fatalf("Drill() = %+v", report)
@@ -164,35 +167,78 @@ func TestVerifyRequiresCurrentRuntimeTables(t *testing.T) {
 	}
 }
 
-func TestVerifyAcceptsLegacyManifestTableSet(t *testing.T) {
+func TestVerifyAcceptsLegacyAndPreviousManifestTableSets(t *testing.T) {
 	ctx := context.Background()
-	manifest, backupPath, err := backup.Create(
-		ctx,
-		newApplicationDatabase(t),
-		filepath.Join(t.TempDir(), "backups"),
-		time.Now(),
-	)
-	if err != nil {
-		t.Fatalf("Create() error = %v", err)
+	tests := []struct {
+		name          string
+		formatVersion int
+		tables        []string
+	}{
+		{
+			name:          "legacy v1",
+			formatVersion: 1,
+			tables: []string{
+				"accounts",
+				"account_destructions",
+				"audit_events",
+				"evidence_events",
+				"ingestion_batches",
+				"legal_holds",
+				"pending_message_deletions",
+				"retention_destructions",
+			},
+		},
+		{
+			name:          "v2 without cases",
+			formatVersion: 2,
+			tables: []string{
+				"accounts",
+				"account_destructions",
+				"account_group_members",
+				"account_groups",
+				"audit_events",
+				"evidence_events",
+				"indexed_messages",
+				"indexed_messages_fts",
+				"ingestion_batches",
+				"legal_holds",
+				"monitor_account_states",
+				"monitor_alert_events",
+				"monitor_alerts",
+				"monitor_checkpoints",
+				"monitor_rule_versions",
+				"monitor_rules",
+				"notification_channels",
+				"notification_deliveries",
+				"pending_message_deletions",
+				"retention_policies",
+				"retention_destructions",
+			},
+		},
 	}
-	manifest.FormatVersion = 1
-	manifest.Tables = []string{
-		"accounts",
-		"account_destructions",
-		"audit_events",
-		"evidence_events",
-		"ingestion_batches",
-		"legal_holds",
-		"pending_message_deletions",
-		"retention_destructions",
-	}
-	writeManifest(t, backup.ManifestPath(backupPath), manifest)
-	verified, err := backup.Verify(ctx, backupPath)
-	if err != nil {
-		t.Fatalf("Verify() legacy backup error = %v", err)
-	}
-	if verified.FormatVersion != 1 || len(verified.Tables) != 8 {
-		t.Fatalf("legacy Verify() = %+v", verified)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			manifest, backupPath, err := backup.Create(
+				ctx,
+				newApplicationDatabase(t),
+				filepath.Join(t.TempDir(), "backups"),
+				time.Now(),
+			)
+			if err != nil {
+				t.Fatalf("Create() error = %v", err)
+			}
+			manifest.FormatVersion = test.formatVersion
+			manifest.Tables = test.tables
+			writeManifest(t, backup.ManifestPath(backupPath), manifest)
+			verified, err := backup.Verify(ctx, backupPath)
+			if err != nil {
+				t.Fatalf("Verify() legacy backup error = %v", err)
+			}
+			if verified.FormatVersion != test.formatVersion ||
+				len(verified.Tables) != len(test.tables) {
+				t.Fatalf("legacy Verify() = %+v", verified)
+			}
+		})
 	}
 }
 
@@ -463,6 +509,27 @@ func newApplicationDatabase(t *testing.T) string {
 	}); err != nil {
 		t.Fatalf("IngestBatch() error = %v", err)
 	}
+	events, err := store.ListEvidenceEvents(ctx, 42, "chat", 100, 1, 10)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("ListEvidenceEvents() = %+v, error = %v", events, err)
+	}
+	investigation, err := store.CreateCase(ctx, operations.CaseCreateInput{
+		Title:   "Backup investigation",
+		Owner:   "backup_test",
+		Summary: "backup fixture",
+		Actor:   "backup_test",
+	})
+	if err != nil {
+		t.Fatalf("CreateCase() error = %v", err)
+	}
+	if _, err := store.AddCaseReference(ctx, investigation.ID, operations.CaseReferenceInput{
+		Kind:            operations.CaseReferenceEvidence,
+		EvidenceEventID: events[0].EventID,
+		Label:           "backup fixture",
+		Actor:           "backup_test",
+	}); err != nil {
+		t.Fatalf("AddCaseReference() error = %v", err)
+	}
 	return path
 }
 
@@ -497,6 +564,9 @@ func containsAllTables(tables []string) bool {
 		"account_group_members",
 		"account_groups",
 		"audit_events",
+		"case_events",
+		"case_references",
+		"cases",
 		"evidence_events",
 		"indexed_messages",
 		"indexed_messages_fts",

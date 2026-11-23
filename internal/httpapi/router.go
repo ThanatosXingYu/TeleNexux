@@ -216,6 +216,22 @@ type OperationsService interface {
 	DeleteNotificationChannel(ctx context.Context, id int64) error
 	SetRuleEnabled(ctx context.Context, id int64, enabled bool, actor string) error
 	DeleteRule(ctx context.Context, id int64) error
+	CreateCase(ctx context.Context, input operations.CaseCreateInput) (operations.Case, error)
+	ListCases(ctx context.Context, limit int) ([]operations.Case, error)
+	GetCase(ctx context.Context, id int64) (operations.CaseDetail, error)
+	UpdateCase(ctx context.Context, id int64, input operations.CaseUpdateInput) (operations.Case, error)
+	AddCaseEvent(ctx context.Context, id int64, input operations.CaseEventInput) (operations.Case, error)
+	AddCaseReference(
+		ctx context.Context,
+		id int64,
+		input operations.CaseReferenceInput,
+	) (operations.CaseMutation, error)
+	RemoveCaseReference(
+		ctx context.Context,
+		caseID int64,
+		referenceID int64,
+		actor string,
+	) (operations.CaseMutation, error)
 	ListAlerts(ctx context.Context, state, deliveryState string, limit int) ([]operations.Alert, error)
 	ListAlertEvents(ctx context.Context, alertID int64, limit int) ([]operations.AlertEvent, error)
 	UpdateAlert(ctx context.Context, id int64, input operations.AlertUpdateInput) (operations.Alert, error)
@@ -408,6 +424,20 @@ func (a *API) Handler() http.Handler {
 		a.requireAPIPermission(auth.PermissionMonitorWrite, a.deleteNotificationChannel))
 	mux.HandleFunc("POST /api/v1/monitor/run",
 		a.requireAPIPermission(auth.PermissionMonitorOperate, a.runMonitor))
+	mux.HandleFunc("GET /api/v1/cases",
+		a.requireAPIPermission(auth.PermissionCaseRead, a.listCases))
+	mux.HandleFunc("POST /api/v1/cases",
+		a.requireAPIPermission(auth.PermissionCaseWrite, a.createCase))
+	mux.HandleFunc("GET /api/v1/cases/{id}",
+		a.requireAPIPermission(auth.PermissionCaseRead, a.getCase))
+	mux.HandleFunc("PATCH /api/v1/cases/{id}",
+		a.requireAPIPermission(auth.PermissionCaseWrite, a.updateCase))
+	mux.HandleFunc("POST /api/v1/cases/{id}/events",
+		a.requireAPIPermission(auth.PermissionCaseWrite, a.addCaseEvent))
+	mux.HandleFunc("POST /api/v1/cases/{id}/references",
+		a.requireAPIPermission(auth.PermissionCaseWrite, a.addCaseReference))
+	mux.HandleFunc("DELETE /api/v1/cases/{id}/references/{referenceID}",
+		a.requireAPIPermission(auth.PermissionCaseWrite, a.removeCaseReference))
 	mux.HandleFunc("GET /api/v1/monitor/status",
 		a.requireAPIPermission(auth.PermissionMonitorRead, a.monitorStatus))
 	mux.HandleFunc("GET /api/v1/monitor/targets",
@@ -454,6 +484,8 @@ func (a *API) Handler() http.Handler {
 		a.requireAPIPermission(auth.PermissionReportRead, a.evidenceManifest))
 	mux.Handle("GET /system/audit",
 		a.requirePagePermission(auth.PermissionAuditRead, a.web))
+	mux.Handle("GET /cases",
+		a.requirePagePermission(auth.PermissionCaseRead, a.web))
 	mux.Handle("GET /", a.requirePage(a.web))
 
 	mux.HandleFunc("GET /api/v1/accounts",
@@ -1474,6 +1506,220 @@ func (a *API) writeOperationsError(w http.ResponseWriter, err error, subject str
 	}
 	a.logger.Error("operations request failed", "subject", subject, "error", err)
 	writeError(w, http.StatusInternalServerError, "operations_failed", subject+" operation failed")
+}
+
+func (a *API) listCases(w http.ResponseWriter, r *http.Request) {
+	if !a.prepareOperations(w) {
+		return
+	}
+	limit, ok := parseLimit(w, r, 50)
+	if !ok {
+		return
+	}
+	items, err := a.operations.ListCases(r.Context(), limit)
+	if err != nil {
+		a.logger.Error("list investigation cases", "error", err)
+		writeError(w, http.StatusInternalServerError, "cases_unavailable", "无法读取调查案件")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (a *API) createCase(w http.ResponseWriter, r *http.Request) {
+	if !a.prepareOperations(w) {
+		return
+	}
+	var input struct {
+		Title   string `json:"title"`
+		Owner   string `json:"owner"`
+		Summary string `json:"summary"`
+	}
+	if !decodeJSONBody(w, r, &input) {
+		return
+	}
+	item, err := a.operations.CreateCase(r.Context(), operations.CaseCreateInput{
+		Title:   input.Title,
+		Owner:   input.Owner,
+		Summary: input.Summary,
+		Actor:   currentActor(r),
+	})
+	if err != nil {
+		a.writeCaseError(w, err, "创建调查案件")
+		return
+	}
+	writeJSON(w, http.StatusCreated, operations.CaseMutation{Case: item})
+}
+
+func (a *API) getCase(w http.ResponseWriter, r *http.Request) {
+	if !a.prepareOperations(w) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	detail, err := a.operations.GetCase(r.Context(), id)
+	if err != nil {
+		a.writeCaseError(w, err, "读取调查案件")
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (a *API) updateCase(w http.ResponseWriter, r *http.Request) {
+	if !a.prepareOperations(w) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		ExpectedVersion int     `json:"expected_version"`
+		Title           *string `json:"title"`
+		Status          *string `json:"status"`
+		Owner           *string `json:"owner"`
+		Summary         *string `json:"summary"`
+		Note            string  `json:"note"`
+	}
+	if !decodeJSONBody(w, r, &input) {
+		return
+	}
+	item, err := a.operations.UpdateCase(r.Context(), id, operations.CaseUpdateInput{
+		ExpectedVersion: input.ExpectedVersion,
+		Title:           input.Title,
+		Status:          input.Status,
+		Owner:           input.Owner,
+		Summary:         input.Summary,
+		Note:            input.Note,
+		Actor:           currentActor(r),
+	})
+	if err != nil {
+		a.writeCaseError(w, err, "更新调查案件")
+		return
+	}
+	writeJSON(w, http.StatusOK, operations.CaseMutation{Case: item})
+}
+
+func (a *API) addCaseEvent(w http.ResponseWriter, r *http.Request) {
+	if !a.prepareOperations(w) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		Action string `json:"action"`
+		Note   string `json:"note"`
+	}
+	if !decodeJSONBody(w, r, &input) {
+		return
+	}
+	item, err := a.operations.AddCaseEvent(r.Context(), id, operations.CaseEventInput{
+		Action: input.Action,
+		Note:   input.Note,
+		Actor:  currentActor(r),
+	})
+	if err != nil {
+		a.writeCaseError(w, err, "追加案件事件")
+		return
+	}
+	writeJSON(w, http.StatusCreated, operations.CaseMutation{Case: item})
+}
+
+func (a *API) addCaseReference(w http.ResponseWriter, r *http.Request) {
+	if !a.prepareOperations(w) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		Kind            string `json:"kind"`
+		EvidenceEventID string `json:"evidence_event_id"`
+		BatchID         string `json:"batch_id"`
+		AlertID         int64  `json:"alert_id"`
+		Label           string `json:"label"`
+	}
+	if !decodeJSONBody(w, r, &input) {
+		return
+	}
+	result, err := a.operations.AddCaseReference(r.Context(), id, operations.CaseReferenceInput{
+		Kind:            input.Kind,
+		EvidenceEventID: input.EvidenceEventID,
+		BatchID:         input.BatchID,
+		AlertID:         input.AlertID,
+		Label:           input.Label,
+		Actor:           currentActor(r),
+	})
+	if err != nil {
+		a.writeCaseReferenceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, result)
+}
+
+func (a *API) removeCaseReference(w http.ResponseWriter, r *http.Request) {
+	if !a.prepareOperations(w) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	referenceID, err := strconv.ParseInt(r.PathValue("referenceID"), 10, 64)
+	if err != nil || referenceID <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid_reference_id",
+			"reference ID must be a positive integer")
+		return
+	}
+	result, err := a.operations.RemoveCaseReference(
+		r.Context(),
+		id,
+		referenceID,
+		currentActor(r),
+	)
+	if err != nil {
+		a.writeCaseReferenceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (a *API) writeCaseError(w http.ResponseWriter, err error, subject string) {
+	switch {
+	case errors.Is(err, operations.ErrNotFound):
+		writeError(w, http.StatusNotFound, "case_not_found", "调查案件不存在")
+	case errors.Is(err, operations.ErrCaseConflict):
+		writeError(w, http.StatusConflict, "case_version_conflict",
+			"案件版本已变化，请刷新后重试")
+	case errors.Is(err, operations.ErrCaseInvalid):
+		writeError(w, http.StatusUnprocessableEntity, "invalid_case", err.Error())
+	default:
+		a.logger.Error("investigation case operation failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "case_operation_failed", subject+"失败")
+	}
+}
+
+func (a *API) writeCaseReferenceError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, operations.ErrNotFound):
+		writeError(w, http.StatusNotFound, "case_not_found", "调查案件不存在")
+	case errors.Is(err, operations.ErrCaseReferenceNotFound):
+		writeError(w, http.StatusNotFound, "case_reference_not_found",
+			"案件引用不存在或已移除")
+	case errors.Is(err, operations.ErrCaseConflict):
+		writeError(w, http.StatusConflict, "case_version_conflict",
+			"案件版本已变化，请刷新后重试")
+	case errors.Is(err, operations.ErrCaseInvalid):
+		writeError(w, http.StatusNotFound, "case_reference_not_found", err.Error())
+	default:
+		a.logger.Error("investigation case reference operation failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "case_reference_failed",
+			"案件引用操作失败")
+	}
 }
 
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
@@ -3923,6 +4169,10 @@ func auditResource(r *http.Request) (string, string) {
 	if groupID := r.PathValue("id"); groupID != "" &&
 		strings.Contains(pattern, "/groups/") {
 		return "account_group", groupID
+	}
+	if caseID := r.PathValue("id"); caseID != "" &&
+		strings.HasPrefix(pattern, "/api/v1/cases/") {
+		return "case", caseID
 	}
 	return "api", ""
 }

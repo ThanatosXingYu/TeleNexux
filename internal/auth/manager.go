@@ -34,6 +34,8 @@ const (
 	PermissionSession        = "session"
 	PermissionHealthRead     = "health:read"
 	PermissionAuditRead      = "audit:read"
+	PermissionCaseRead       = "case:read"
+	PermissionCaseWrite      = "case:write"
 	PermissionDashboardRead  = "dashboard:read"
 	PermissionGroupRead      = "group:read"
 	PermissionGroupWrite     = "group:write"
@@ -77,6 +79,8 @@ var knownPermissions = map[string]struct{}{
 	PermissionSession:        {},
 	PermissionHealthRead:     {},
 	PermissionAuditRead:      {},
+	PermissionCaseRead:       {},
+	PermissionCaseWrite:      {},
 	PermissionDashboardRead:  {},
 	PermissionGroupRead:      {},
 	PermissionGroupWrite:     {},
@@ -553,6 +557,8 @@ func CanAccess(role, permission string) bool {
 		switch permission {
 		case PermissionSession,
 			PermissionHealthRead,
+			PermissionCaseRead,
+			PermissionCaseWrite,
 			PermissionDashboardRead,
 			PermissionGroupRead,
 			PermissionAccountRead,
@@ -572,6 +578,7 @@ func CanAccess(role, permission string) bool {
 		switch permission {
 		case PermissionSession,
 			PermissionHealthRead,
+			PermissionCaseRead,
 			PermissionDashboardRead,
 			PermissionGroupRead,
 			PermissionAccountRead,

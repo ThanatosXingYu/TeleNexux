@@ -25,6 +25,9 @@ var (
 	ErrActiveLegalHold        = errors.New("account has an active legal hold")
 	ErrAlertInvalid           = errors.New("invalid monitor alert update")
 	ErrAlertConflict          = errors.New("monitor alert state conflict")
+	ErrCaseInvalid            = errors.New("invalid investigation case")
+	ErrCaseConflict           = errors.New("investigation case version conflict")
+	ErrCaseReferenceNotFound  = errors.New("investigation case reference not found")
 	ErrProtectedChannel       = errors.New("built-in notification channel cannot be deleted")
 	ErrNotificationChannelUse = errors.New("notification channel is used by monitor rules")
 )
@@ -673,6 +676,78 @@ BEFORE DELETE ON account_destructions
 BEGIN
 	SELECT RAISE(ABORT, 'account destruction records are append-only');
 END;
+CREATE TABLE IF NOT EXISTS cases (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	title TEXT NOT NULL,
+	status TEXT NOT NULL DEFAULT 'open'
+		CHECK (status IN ('open', 'closed', 'archived')),
+	owner TEXT NOT NULL DEFAULT '',
+	summary TEXT NOT NULL DEFAULT '',
+	version INTEGER NOT NULL DEFAULT 1,
+	created_by TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	closed_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS cases_updated_idx
+	ON cases(updated_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS cases_status_idx
+	ON cases(status, updated_at DESC);
+CREATE TABLE IF NOT EXISTS case_events (
+	sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+	case_id INTEGER NOT NULL,
+	action TEXT NOT NULL CHECK (
+		action IN (
+			'created', 'updated', 'status_changed', 'noted', 'conclusion',
+			'reference_added', 'reference_removed'
+		)
+	),
+	actor TEXT NOT NULL,
+	note TEXT NOT NULL DEFAULT '',
+	previous_state TEXT NOT NULL DEFAULT '{}',
+	next_state TEXT NOT NULL DEFAULT '{}',
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS case_events_case_idx
+	ON case_events(case_id, sequence DESC);
+CREATE TRIGGER IF NOT EXISTS case_events_no_update
+BEFORE UPDATE ON case_events
+BEGIN
+	SELECT RAISE(ABORT, 'case events are append-only');
+END;
+CREATE TRIGGER IF NOT EXISTS case_events_no_delete
+BEFORE DELETE ON case_events
+BEGIN
+	SELECT RAISE(ABORT, 'case events are append-only');
+END;
+CREATE TABLE IF NOT EXISTS case_references (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	case_id INTEGER NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('evidence', 'alert', 'batch')),
+	evidence_event_id TEXT NOT NULL DEFAULT '',
+	batch_id TEXT NOT NULL DEFAULT '',
+	alert_id INTEGER NOT NULL DEFAULT 0,
+	account_id INTEGER NOT NULL DEFAULT 0,
+	peer_type TEXT NOT NULL DEFAULT '',
+	peer_id INTEGER NOT NULL DEFAULT 0,
+	message_id INTEGER NOT NULL DEFAULT 0,
+	label TEXT NOT NULL DEFAULT '',
+	added_by TEXT NOT NULL,
+	added_at TEXT NOT NULL,
+	removed_by TEXT NOT NULL DEFAULT '',
+	removed_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS case_references_case_idx
+	ON case_references(case_id, id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS case_references_active_evidence_idx
+	ON case_references(case_id, evidence_event_id)
+	WHERE kind = 'evidence' AND removed_at = '';
+CREATE UNIQUE INDEX IF NOT EXISTS case_references_active_batch_idx
+	ON case_references(case_id, batch_id)
+	WHERE kind = 'batch' AND removed_at = '';
+CREATE UNIQUE INDEX IF NOT EXISTS case_references_active_alert_idx
+	ON case_references(case_id, alert_id)
+	WHERE kind = 'alert' AND removed_at = '';
 CREATE TABLE IF NOT EXISTS pending_message_deletions (
 	account_id INTEGER NOT NULL,
 	peer_type TEXT NOT NULL,
