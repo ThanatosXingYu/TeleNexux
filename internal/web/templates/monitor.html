@@ -16,6 +16,43 @@
   </div>
 </section>
 
+<section class="card monitor-health-overview" aria-label="采集健康概览">
+  <div class="card-header">
+    <div>
+      <h2>采集健康</h2>
+      <span class="muted" data-monitor-overview-summary>正在汇总账号、目标与通知状态...</span>
+    </div>
+    <span class="badge badge-neutral" data-monitor-overview-state>检查中</span>
+  </div>
+  <div class="monitor-health-metrics">
+    <a class="monitor-health-metric" href="/monitor#monitor-target-health">
+      <span class="monitor-health-metric-label">需关注目标</span>
+      <strong data-monitor-overview-attention>—</strong>
+      <small data-monitor-overview-attention-copy>采集失败、积压或限流</small>
+    </a>
+    <a class="monitor-health-metric" href="/monitor#monitor-target-health">
+      <span class="monitor-health-metric-label">FloodWait</span>
+      <strong data-monitor-overview-flood>—</strong>
+      <small>受 Telegram 限流的目标</small>
+    </a>
+    <a class="monitor-health-metric" href="/monitor#monitor-target-health">
+      <span class="monitor-health-metric-label">积压目标</span>
+      <strong data-monitor-overview-backlog>—</strong>
+      <small>checkpoint 暂未追平</small>
+    </a>
+    <a class="monitor-health-metric" href="/monitor/alerts?state=pending&amp;delivery=failed">
+      <span class="monitor-health-metric-label">投递失败</span>
+      <strong data-monitor-overview-delivery>—</strong>
+      <small>告警仍可在站内查看</small>
+    </a>
+    <a class="monitor-health-metric" href="/monitor#monitor-target-health">
+      <span class="monitor-health-metric-label">最长采集延迟</span>
+      <strong data-monitor-overview-delay>—</strong>
+      <small>以最慢成功目标计算</small>
+    </a>
+  </div>
+</section>
+
 <div class="business-overview-grid">
   <section class="card">
     <div class="card-header">
@@ -54,7 +91,7 @@
   </section>
 </div>
 
-<section class="card">
+<section class="card" id="monitor-target-health">
   <div class="card-header">
     <h2>账号调度</h2>
     <span class="badge badge-neutral" data-monitor-account-state>读取中</span>

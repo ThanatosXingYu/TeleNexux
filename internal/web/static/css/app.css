@@ -1676,6 +1676,61 @@ a {
   min-height: 210px;
 }
 
+.monitor-health-metrics {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1px;
+  margin-top: 14px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--border);
+}
+
+.monitor-health-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 13px 14px;
+  background: var(--surface);
+  transition: background 0.2s;
+}
+
+.monitor-health-metric:hover {
+  background: var(--surface-muted);
+}
+
+.monitor-health-metric-label {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.monitor-health-metric strong {
+  font-size: 22px;
+  line-height: 1.2;
+}
+
+.monitor-health-metric small {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+}
+
+.monitor-health-metric[data-tone="red"] strong {
+  color: #cf1322;
+}
+
+.monitor-health-metric[data-tone="orange"] strong {
+  color: #d46b08;
+}
+
+.monitor-health-metric[data-tone="green"] strong {
+  color: #389e0d;
+}
+
 .business-filter-card {
   padding-block: 14px;
 }
@@ -1848,6 +1903,9 @@ a {
 }
 
 .business-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   color: var(--text-secondary);
   background: var(--surface-muted);
   font-size: 12px;
@@ -5024,6 +5082,15 @@ a {
 
   .business-overview-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .monitor-health-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .monitor-health-metric small {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .business-filter-form {

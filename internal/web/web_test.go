@@ -76,6 +76,12 @@ func TestBusinessPagesExposeRealDataControls(t *testing.T) {
 		"/monitor": {
 			"data-monitor-rules-body",
 			"data-monitor-health-body",
+			"data-monitor-overview-state",
+			"data-monitor-overview-attention",
+			"data-monitor-overview-flood",
+			"data-monitor-overview-backlog",
+			"data-monitor-overview-delivery",
+			"data-monitor-overview-delay",
 			"data-monitor-account-body",
 			"data-monitor-listener-body",
 			"data-collection-batch-timeline",

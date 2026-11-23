@@ -138,6 +138,13 @@
       : normalized;
   };
 
+  const payloadItems = (payload) => {
+    if (Array.isArray(payload)) {
+      return payload;
+    }
+    return Array.isArray(payload?.items) ? payload.items : [];
+  };
+
   const element = (tag, className = "", text = "") => {
     const node = document.createElement(tag);
     if (className) {
@@ -713,12 +720,9 @@
       return;
     }
     let loading = false;
-    const itemsFrom = (payload) => {
-      if (Array.isArray(payload)) {
-        return payload;
-      }
-      return Array.isArray(payload?.items) ? payload.items : null;
-    };
+    const itemsFrom = (payload) => (
+      Array.isArray(payload) || Array.isArray(payload?.items) ? payloadItems(payload) : null
+    );
 
     const setPosture = (selector, label, tone, copy) => {
       const badge = root.querySelector(selector);
@@ -1288,6 +1292,15 @@
     const listenerState = document.querySelector("[data-monitor-listener-state]");
     const alertList = document.querySelector("[data-monitor-alerts]");
     const notice = document.querySelector("[data-monitor-notice]");
+    const overview = document.querySelector(".monitor-health-overview");
+    const overviewState = document.querySelector("[data-monitor-overview-state]");
+    const overviewSummary = document.querySelector("[data-monitor-overview-summary]");
+    const overviewAttention = document.querySelector("[data-monitor-overview-attention]");
+    const overviewAttentionCopy = document.querySelector("[data-monitor-overview-attention-copy]");
+    const overviewFlood = document.querySelector("[data-monitor-overview-flood]");
+    const overviewBacklog = document.querySelector("[data-monitor-overview-backlog]");
+    const overviewDelivery = document.querySelector("[data-monitor-overview-delivery]");
+    const overviewDelay = document.querySelector("[data-monitor-overview-delay]");
     const batchDialog = document.getElementById("collection-batch-dialog");
     const batchTitle = batchDialog?.querySelector("[data-collection-batch-title]");
     const batchSummary = batchDialog?.querySelector("[data-collection-batch-summary]");
@@ -1330,7 +1343,25 @@
     const renderHealth = (targets) => {
       const accountMap = accountMapFrom(accounts);
       healthBody.replaceChildren();
-      targets.forEach((target) => {
+      const sortedTargets = targets.slice().sort((left, right) => {
+        const rank = (target) => {
+          if (target.flood_wait) {
+            return 0;
+          }
+          if (target.backlog_detected) {
+            return 1;
+          }
+          if (Number(target.consecutive_failures) > 0) {
+            return 2;
+          }
+          if (!target.last_successful_at) {
+            return 3;
+          }
+          return 4;
+        };
+        return rank(left) - rank(right);
+      });
+      sortedTargets.forEach((target) => {
         const account = accountMap.get(Number(target.account_id));
         const row = document.createElement("tr");
         appendCell(row, `${account ? accountLabel(account) : `账号 ${target.account_id}`} · ${target.peer_title || peerLabels[target.peer_type] || target.peer_type}`);
@@ -1382,9 +1413,79 @@
       const attention = targets.some((target) =>
         target.consecutive_failures > 0 || target.backlog_detected || target.flood_wait);
       if (healthState) {
-        healthState.className = attention ? "badge badge-red" : "badge badge-blue";
+        healthState.className = attention ? "badge badge-orange" : "badge badge-green";
         healthState.textContent = attention ? "需关注" : targets.length ? "正常" : "无目标";
       }
+      const attentionCount = targets.filter((target) =>
+        target.consecutive_failures > 0 || target.backlog_detected || target.flood_wait
+      ).length;
+      const floodCount = targets.filter((target) => target.flood_wait).length;
+      const backlogCount = targets.filter((target) => target.backlog_detected).length;
+      const maxDelay = targets.reduce(
+        (maximum, target) => Math.max(maximum, Number(target.checkpoint_delay_seconds) || 0),
+        0,
+      );
+      setText("[data-monitor-overview-attention]", attentionCount);
+      setText(
+        "[data-monitor-overview-attention-copy]",
+        targets.length
+          ? `${targets.length} 个目标中，先展示异常目标`
+          : "尚无启用的采集目标",
+      );
+      setText("[data-monitor-overview-flood]", floodCount);
+      setText("[data-monitor-overview-backlog]", backlogCount);
+      setText("[data-monitor-overview-delay]", formatDuration(maxDelay));
+      const metrics = overview?.querySelectorAll(".monitor-health-metric");
+      if (metrics && metrics.length === 5) {
+        metrics[0].dataset.tone = attentionCount > 0 ? "orange" : "green";
+        metrics[1].dataset.tone = floodCount > 0 ? "red" : "green";
+        metrics[2].dataset.tone = backlogCount > 0 ? "orange" : "green";
+      }
+    };
+
+    const renderOverviewState = (targets, status, center) => {
+      if (!overviewState) {
+        return;
+      }
+      const targetItems = Array.isArray(targets) ? targets : null;
+      const summary = center?.summary || {};
+      const failedDeliveries = Number(summary.failed_deliveries) || 0;
+      const targetAttention = targetItems
+        ? targetItems.filter((target) =>
+          target.flood_wait || target.backlog_detected || Number(target.consecutive_failures) > 0
+        ).length
+        : null;
+      setText(
+        "[data-monitor-overview-delivery]",
+        center?.summary ? failedDeliveries : "—",
+      );
+      const deliveryMetric = document.querySelector("[data-monitor-overview-delivery]");
+      if (deliveryMetric) {
+        deliveryMetric.closest(".monitor-health-metric").dataset.tone =
+          !center?.summary ? "orange" : failedDeliveries > 0 ? "red" : "green";
+      }
+      const unavailable = !targetItems || !status || !center?.summary;
+      const attention = unavailable ||
+        targetAttention > 0 || failedDeliveries > 0 || Boolean(status?.last_error);
+      overviewState.className = unavailable
+        ? "badge badge-neutral"
+        : attention
+          ? "badge badge-orange"
+          : "badge badge-green";
+      overviewState.textContent = unavailable
+        ? "部分不可用"
+        : attention
+          ? "需关注"
+          : "采集正常";
+      setText(
+        "[data-monitor-overview-summary]",
+        unavailable
+          ? "部分健康数据暂时不可用；已有明细保留，请按下方原因处理。"
+          : attention
+            ? `有 ${targetAttention || 0} 个采集目标需要关注${failedDeliveries ? `，${failedDeliveries} 条通知投递失败` : ""}。`
+            : "账号调度、采集目标和通知投递均未发现异常。",
+      );
+      overview?.toggleAttribute("aria-busy", loading);
     };
 
     const renderAccounts = (accountStates) => {
@@ -1627,14 +1728,23 @@
         return;
       }
       loading = true;
+      overview?.setAttribute("aria-busy", "true");
       showNotice(notice);
       try {
-        const [rulesResult, alertsResult, statusResult, targetsResult, accountsResult] = await Promise.allSettled([
+        const [
+          rulesResult,
+          alertsResult,
+          statusResult,
+          targetsResult,
+          accountsResult,
+          centerResult,
+        ] = await Promise.allSettled([
           api("/api/v1/monitor/rules?enabled=true"),
           api("/api/v1/monitor/alerts?state=pending&limit=5"),
           api("/api/v1/monitor/status"),
           api("/api/v1/monitor/targets"),
           loadAccounts(),
+          api("/api/v1/monitor/notifications"),
         ]);
         accounts = accountsResult.status === "fulfilled" ? accountsResult.value : [];
         const rules = rulesResult.status === "fulfilled" &&
@@ -1643,17 +1753,24 @@
           Array.isArray(alertsResult.value?.items) ? alertsResult.value.items : [];
         const targets = targetsResult.status === "fulfilled" &&
           Array.isArray(targetsResult.value?.items) ? targetsResult.value.items : [];
+        const center = centerResult.status === "fulfilled" ? centerResult.value : null;
+        const status = statusResult.status === "fulfilled" ? statusResult.value : null;
         renderRules(rules);
         renderHealth(targets);
+        renderOverviewState(
+          targetsResult.status === "fulfilled" ? targets : null,
+          status,
+          center,
+        );
         setText("[data-monitor-rule-count]", rules.length);
         setText("[data-monitor-pending-count]", alerts.length);
-        if (statusResult.status === "fulfilled") {
-          createMonitorStatus(statusResult.value, notice);
-          renderAccounts(Array.isArray(statusResult.value?.accounts)
-            ? statusResult.value.accounts
+        if (status) {
+          createMonitorStatus(status, notice);
+          renderAccounts(Array.isArray(status.accounts)
+            ? status.accounts
             : []);
-          renderListeners(Array.isArray(statusResult.value?.listeners)
-            ? statusResult.value.listeners
+          renderListeners(Array.isArray(status.listeners)
+            ? status.listeners
             : []);
         } else {
           createMonitorStatus(null, notice);
@@ -1668,19 +1785,22 @@
               : [createEmptyCopy("当前没有待处理告警。")]),
           );
         }
-        if (rulesResult.status === "rejected") {
-          showNotice(notice, rulesResult.reason.message, true);
-        }
-        if (alertsResult.status === "rejected") {
-          showNotice(notice, alertsResult.reason.message, true);
-        }
-        if (targetsResult.status === "rejected") {
-          showNotice(notice, targetsResult.reason.message, true);
+        const sectionErrors = [
+          [rulesResult, "监控规则"],
+          [alertsResult, "待处理告警"],
+          [targetsResult, "采集目标"],
+          [centerResult, "通知中心"],
+        ]
+          .filter(([result]) => result.status === "rejected")
+          .map(([result, label]) => `${label}：${result.reason.message}`);
+        if (sectionErrors.length) {
+          showNotice(notice, `${sectionErrors.join("；")}。其他区域仍显示上次读取结果。`, true);
         }
       } catch (requestError) {
         showNotice(notice, requestError.message, true);
       } finally {
         loading = false;
+        overview?.setAttribute("aria-busy", "false");
       }
     };
 
