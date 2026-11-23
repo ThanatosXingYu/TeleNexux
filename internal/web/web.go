@@ -484,7 +484,12 @@ func searchItems(groups []navGroup) []navItem {
 			items = append(items, navItem{Label: group.Label, Path: group.Path})
 			continue
 		}
-		items = append(items, group.Items...)
+		for _, item := range group.Items {
+			items = append(items, navItem{
+				Label: group.Label + " · " + item.Label,
+				Path:  item.Path,
+			})
+		}
 	}
 	return items
 }

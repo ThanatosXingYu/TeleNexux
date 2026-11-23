@@ -393,35 +393,56 @@
   document.addEventListener("scroll", () => closeAccountActionMenu(true), true);
 
   const panels = [...document.querySelectorAll(".overlay-panel")];
-  const closePanels = () => {
+  const panelTriggers = [...document.querySelectorAll("[data-open-search], [data-open-notifications], [data-open-settings]")];
+  let openPanelState = null;
+
+  const focusableElements = (container) => [...container.querySelectorAll(
+    "a[href], button:not([disabled]), input:not([disabled]):not([type='hidden']), " +
+    "select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+  )].filter((item) => !item.hidden && item.getClientRects().length > 0);
+
+  const closePanels = (restoreFocus = false) => {
+    const trigger = openPanelState?.trigger;
     panels.forEach((panel) => {
       panel.hidden = true;
     });
-  };
-
-  const openPanel = (selector) => {
-    closePanels();
-    const panel = document.querySelector(selector);
-    if (panel) {
-      panel.hidden = false;
+    panelTriggers.forEach((button) => button.setAttribute("aria-expanded", "false"));
+    openPanelState = null;
+    if (restoreFocus && trigger?.isConnected) {
+      trigger.focus({preventScroll: true});
     }
   };
 
-  document.querySelector("[data-open-search]")?.addEventListener("click", () => {
-    openPanel("#search-panel");
-    document.querySelector("[data-page-search]")?.focus();
+  const openPanel = (selector, trigger) => {
+    closePanels(false);
+    const panel = document.querySelector(selector);
+    if (panel) {
+      panel.hidden = false;
+      openPanelState = {panel, trigger};
+      trigger?.setAttribute("aria-expanded", "true");
+      const target = panel.querySelector("[data-page-search]") || focusableElements(panel)[0];
+      target?.focus({preventScroll: true});
+    }
+  };
+
+  document.querySelector("[data-open-search]")?.addEventListener("click", (event) => {
+    openPanel("#search-panel", event.currentTarget);
   });
-  document.querySelector("[data-open-notifications]")?.addEventListener("click", () => openPanel("#notification-panel"));
-  document.querySelector("[data-open-settings]")?.addEventListener("click", () => openPanel("#settings-panel"));
+  document.querySelector("[data-open-notifications]")?.addEventListener("click", (event) => {
+    openPanel("#notification-panel", event.currentTarget);
+  });
+  document.querySelector("[data-open-settings]")?.addEventListener("click", (event) => {
+    openPanel("#settings-panel", event.currentTarget);
+  });
 
   document.querySelectorAll("[data-close-panel]").forEach((button) => {
-    button.addEventListener("click", closePanels);
+    button.addEventListener("click", () => closePanels(true));
   });
 
   panels.forEach((panel) => {
     panel.addEventListener("click", (event) => {
       if (event.target === panel) {
-        closePanels();
+        closePanels(true);
       }
     });
   });
@@ -429,8 +450,26 @@
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       closeAccountActionMenu(true);
-      closePanels();
+      closePanels(true);
       closeMobileSidebar();
+    }
+    if (event.key === "Tab" && openPanelState) {
+      const items = focusableElements(openPanelState.panel);
+      if (!items.length) {
+        event.preventDefault();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      const outside = !openPanelState.panel.contains(active);
+      if (outside || (event.shiftKey && active === first)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
     }
     if (event.key === "Tab" && openAccountActionMenu) {
       const {trigger, menu} = openAccountActionMenu;
@@ -3120,6 +3159,12 @@
     const accessAuditLink = document.querySelector(".access-audit-link");
     const readOnlySettingsTabs = new Set(["page", "display", "device", "security", "access", "status"]);
     let canWriteSettings = false;
+    let permissionsLoaded = false;
+
+    const formValue = (form, name) => {
+      const control = form?.querySelector(`[name="${name}"]`);
+      return control ? control.value : "";
+    };
 
     const activateSettingsTab = (name, updateURL = false) => {
       settingsTabs.forEach((button) => {
@@ -3133,7 +3178,7 @@
       });
       settingsActions?.toggleAttribute(
         "hidden",
-        readOnlySettingsTabs.has(name) || !canWriteSettings,
+        readOnlySettingsTabs.has(name) || (permissionsLoaded && !canWriteSettings),
       );
       if (updateURL) {
         const url = new URL(window.location.href);
@@ -3180,7 +3225,7 @@
 
     const renderSettings = (settings) => {
       const setValue = (name, value) => {
-        const input = settingsForm.elements.namedItem(name);
+        const input = settingsForm.querySelector(`[name="${name}"]`);
         if (input) {
           input.value = value;
         }
@@ -3403,9 +3448,25 @@
             accessAuditSummary.textContent = "当前角色无权读取操作审计。";
           }
           if (accessAuditBody) {
-            accessAuditBody.replaceChildren();
+            const row = document.createElement("tr");
+            const cell = document.createElement("td");
+            cell.colSpan = 5;
+            cell.textContent = "当前角色无权读取最近敏感操作。";
+            row.append(cell);
+            accessAuditBody.replaceChildren(row);
           }
           return;
+        }
+        if (accessAuditSummary) {
+          accessAuditSummary.textContent = "最近敏感操作读取失败。";
+        }
+        if (accessAuditBody) {
+          const row = document.createElement("tr");
+          const cell = document.createElement("td");
+          cell.colSpan = 5;
+          cell.textContent = "最近敏感操作读取失败，请重试。";
+          row.append(cell);
+          accessAuditBody.replaceChildren(row);
         }
         showNotice(accessAuditNotice, error.message, true);
       } finally {
@@ -3583,16 +3644,15 @@
     });
     authUserCreate?.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const data = new FormData(authUserCreate);
       const submit = authUserCreate.querySelector("button[type='submit']");
       submit?.setAttribute("disabled", "");
       try {
         await requestJSON("/api/v1/auth/users", {
           method: "POST",
           body: JSON.stringify({
-            username: String(data.get("username") || "").trim(),
-            password: String(data.get("password") || ""),
-            role: String(data.get("role") || "viewer"),
+            username: String(formValue(authUserCreate, "username")).trim(),
+            password: String(formValue(authUserCreate, "password")),
+            role: String(formValue(authUserCreate, "role") || "viewer"),
           }),
         });
         authUserCreate.reset();
@@ -3661,14 +3721,13 @@
 
     settingsSave?.addEventListener("click", async () => {
       const button = settingsSave;
-      const data = new FormData(settingsForm);
       const payload = {
-        app_env: String(data.get("app_env") || "").trim(),
-        log_level: String(data.get("log_level") || "").trim(),
-        http_addr: String(data.get("http_addr") || "").trim(),
-        telegram_api_id: Number(data.get("telegram_api_id") || 0),
+        app_env: String(formValue(settingsForm, "app_env")).trim(),
+        log_level: String(formValue(settingsForm, "log_level")).trim(),
+        http_addr: String(formValue(settingsForm, "http_addr")).trim(),
+        telegram_api_id: Number(formValue(settingsForm, "telegram_api_id") || 0),
       };
-      const apiHash = String(data.get("telegram_api_hash") || "").trim();
+      const apiHash = String(formValue(settingsForm, "telegram_api_hash")).trim();
       if (apiHash) {
         payload.telegram_api_hash = apiHash;
       }
@@ -3701,7 +3760,7 @@
           ? new Set(session.permissions)
           : new Set();
         canWriteSettings = permissions.has("settings:write");
-        settingsSave?.toggleAttribute("hidden", !canWriteSettings);
+        permissionsLoaded = true;
         activateSettingsTab(
           settingsTabs.find((button) => button.classList.contains("active"))
             ?.dataset.settingsTab || "basic",
