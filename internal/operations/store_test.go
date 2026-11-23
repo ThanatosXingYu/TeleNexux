@@ -1267,3 +1267,71 @@ CREATE TABLE accounts (
 		t.Fatalf("Dashboard() = %+v", dashboard)
 	}
 }
+
+func TestDashboardCountsOnlyUnhandledPendingAlerts(t *testing.T) {
+	ctx := context.Background()
+	service := newTestService(t)
+	now := time.Date(2026, 11, 20, 11, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+	if _, err := service.db.ExecContext(ctx, `
+CREATE TABLE accounts (
+	id INTEGER PRIMARY KEY,
+	status TEXT NOT NULL,
+	last_verified_at TEXT NOT NULL,
+	purge_state TEXT NOT NULL DEFAULT 'active'
+)`); err != nil {
+		t.Fatalf("create accounts table: %v", err)
+	}
+
+	if _, err := service.CreateRule(
+		ctx,
+		"Dashboard alerts",
+		7,
+		"chat",
+		42,
+		"Ops",
+		[]string{"urgent"},
+	); err != nil {
+		t.Fatalf("CreateRule() error = %v", err)
+	}
+	_, created, err := service.IngestMessages(ctx, []MessageRecord{
+		{
+			AccountID: 7,
+			PeerType:  "chat",
+			PeerID:    42,
+			PeerTitle: "Ops",
+			MessageID: 401,
+			Text:      "urgent and acknowledged",
+			SentAt:    now,
+		},
+		{
+			AccountID: 7,
+			PeerType:  "chat",
+			PeerID:    42,
+			PeerTitle: "Ops",
+			MessageID: 402,
+			Text:      "urgent and pending",
+			SentAt:    now,
+		},
+	})
+	if err != nil {
+		t.Fatalf("IngestMessages() error = %v", err)
+	}
+	if len(created) != 2 {
+		t.Fatalf("created alerts = %+v, want 2", created)
+	}
+	if _, err := service.UpdateAlert(ctx, created[0].ID, AlertUpdateInput{
+		Action: "acknowledge",
+		Actor:  "operator",
+	}); err != nil {
+		t.Fatalf("UpdateAlert(acknowledge) error = %v", err)
+	}
+
+	dashboard, err := service.Dashboard(ctx, true)
+	if err != nil {
+		t.Fatalf("Dashboard() error = %v", err)
+	}
+	if dashboard.PendingAlerts != 1 {
+		t.Fatalf("PendingAlerts = %d, want 1 unhandled alert", dashboard.PendingAlerts)
+	}
+}

@@ -2997,7 +2997,7 @@ WHERE sent_at >= ? AND deleted_at = ''`,
 		{
 			dest: &result.PendingAlerts,
 			query: `SELECT COUNT(1) FROM monitor_alerts
-WHERE state IN ('pending', 'acknowledged')`,
+WHERE state = 'pending'`,
 		},
 	}
 	for _, item := range queries {
