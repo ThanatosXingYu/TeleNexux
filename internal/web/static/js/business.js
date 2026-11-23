@@ -902,6 +902,46 @@
           }`
           : "通知中心接口暂时不可用。",
       );
+      const sections = [
+        {
+          label: "账号",
+          available: hasHealth,
+          abnormal: unavailable + degraded,
+        },
+        {
+          label: "采集",
+          available: targetItems !== null,
+          abnormal: backlog + flood + targetFailures,
+        },
+        {
+          label: "告警与证据",
+          available: Boolean(hasNotificationCenter),
+          abnormal: pending + failedDeliveries + (searchDegraded ? 1 : 0),
+        },
+      ];
+      const unavailableSections = sections.filter((section) => !section.available);
+      const abnormalSections = sections.filter((section) => (
+        section.available && section.abnormal > 0
+      ));
+      const summary = unavailableSections.length
+        ? `${sections.length - unavailableSections.length} 个状态段可用，${unavailableSections.map((section) => section.label).join("、")}暂不可用。`
+        : abnormalSections.length
+          ? `${abnormalSections.map((section) => section.label).join("、")}需要关注；各项状态以对应页面为准。`
+          : "账号、采集、告警与搜索索引状态均正常。";
+      setText("[data-dashboard-posture-summary]", summary, root);
+      const posture = root.querySelector("[data-dashboard-posture-state]");
+      if (posture) {
+        posture.className = unavailableSections.length
+          ? "badge badge-neutral"
+          : abnormalSections.length
+            ? "badge badge-orange"
+            : "badge badge-green";
+        posture.textContent = unavailableSections.length
+          ? "部分可用"
+          : abnormalSections.length
+            ? "需关注"
+            : "正常";
+      }
     };
 
     const renderQueue = (accountHealth, targets, center) => {
