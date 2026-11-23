@@ -52,6 +52,7 @@ func TestWebhookNotificationQueuesAndCompletesDelivery(t *testing.T) {
 		t.Fatalf("IngestMessages() error = %v", err)
 	}
 	if len(alerts) != 1 ||
+		alerts[0].BatchID == "" ||
 		alerts[0].DeliveryState != "queued" ||
 		alerts[0].DeliveryCount != 0 ||
 		alerts[0].DeliveryAt != nil {
@@ -78,6 +79,7 @@ func TestWebhookNotificationQueuesAndCompletesDelivery(t *testing.T) {
 		t.Fatalf("ListAlerts() error = %v", err)
 	}
 	if len(listed) != 1 ||
+		listed[0].BatchID != alerts[0].BatchID ||
 		listed[0].DeliveryState != "delivered" ||
 		listed[0].DeliveryCount != 1 ||
 		listed[0].DeliveryAt == nil {

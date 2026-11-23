@@ -231,6 +231,11 @@ type OperationsService interface {
 	) (map[int]struct{}, error)
 	MonitorSummary(ctx context.Context) (operations.MonitorSummary, error)
 	ListCollectionTargets(ctx context.Context) ([]operations.CollectionTarget, error)
+	GetCollectionBatch(
+		ctx context.Context,
+		batchID string,
+		listeners []operations.AccountListenerHealth,
+	) (operations.CollectionBatchDetail, error)
 	SearchMessages(ctx context.Context, filter operations.MessageQuery) (operations.MessagePage, error)
 	SearchIndexHealth(ctx context.Context) (operations.SearchIndexHealth, error)
 	RebuildSearchIndex(ctx context.Context) (operations.SearchIndexHealth, error)
@@ -397,6 +402,8 @@ func (a *API) Handler() http.Handler {
 		a.requireAPIPermission(auth.PermissionMonitorRead, a.monitorStatus))
 	mux.HandleFunc("GET /api/v1/monitor/targets",
 		a.requireAPIPermission(auth.PermissionMonitorRead, a.listMonitorTargets))
+	mux.HandleFunc("GET /api/v1/monitor/batches/{batchID}",
+		a.requireAPIPermission(auth.PermissionMonitorRead, a.getMonitorBatch))
 	mux.HandleFunc("GET /api/v1/monitor/alerts",
 		a.requireAPIPermission(auth.PermissionMonitorRead, a.listMonitorAlerts))
 	mux.HandleFunc("GET /api/v1/monitor/alerts/{id}/events",
@@ -954,6 +961,54 @@ func (a *API) listMonitorTargets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (a *API) getMonitorBatch(w http.ResponseWriter, r *http.Request) {
+	if !a.prepareOperations(w) {
+		return
+	}
+	batchID := strings.TrimSpace(r.PathValue("batchID"))
+	if batchID == "" || len(batchID) > 128 {
+		writeError(w, http.StatusBadRequest, "invalid_batch_id", "批次 ID 无效")
+		return
+	}
+	listeners := make([]operations.AccountListenerHealth, 0)
+	reporter, ok := a.chats.(chatListenerReporter)
+	if ok && reporter != nil {
+		for _, status := range reporter.ListenerStatuses() {
+			listeners = append(listeners, operations.AccountListenerHealth{
+				AccountID:       status.AccountID,
+				Connected:       status.Connected,
+				LastConnectedAt: status.LastConnectedAt,
+				LastError:       status.LastError,
+			})
+		}
+	}
+	detail, err := a.operations.GetCollectionBatch(r.Context(), batchID, listeners)
+	if errors.Is(err, operations.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "batch_not_found", "采集批次不存在")
+		return
+	}
+	if err != nil {
+		a.logger.Error("get monitor collection batch", "error", err)
+		writeError(w, http.StatusInternalServerError, "monitor_batch_failed",
+			"无法读取采集批次详情")
+		return
+	}
+	edge := operations.CollectionBatchEdge{}
+	for _, listener := range listeners {
+		if listener.AccountID != detail.AccountID {
+			continue
+		}
+		edge.ListenerConnected = listener.Connected
+		edge.ListenerLastConnectedAt = listener.LastConnectedAt
+		edge.ListenerError = listener.LastError
+		break
+	}
+	writeJSON(w, http.StatusOK, operations.CollectionBatchScope{
+		Batch: detail,
+		Edge:  edge,
+	})
 }
 
 func (a *API) listMonitorAlerts(w http.ResponseWriter, r *http.Request) {

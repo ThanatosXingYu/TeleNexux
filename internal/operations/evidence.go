@@ -34,6 +34,7 @@ type CollectionTarget struct {
 	LastBatchStatus            string     `json:"last_batch_status,omitempty"`
 	LastBatchAttempts          int        `json:"last_batch_attempts"`
 	LastBatchAt                *time.Time `json:"last_batch_at,omitempty"`
+	LastBatchID                string     `json:"last_batch_id,omitempty"`
 	AccountConsecutiveFailures int        `json:"account_consecutive_failures"`
 	AccountLastError           string     `json:"account_last_error,omitempty"`
 }
@@ -115,7 +116,8 @@ SELECT r.account_id, r.peer_type, r.peer_id, MAX(r.peer_title),
 	COALESCE(b.fetched_count, 0),
 	COALESCE(b.status, ''),
 	COALESCE(b.attempt_count, 0),
-	COALESCE(b.finished_at, '')
+	COALESCE(b.finished_at, ''),
+	COALESCE(b.batch_id, '')
 FROM monitor_rules r
 LEFT JOIN monitor_checkpoints c
 	ON c.account_id = r.account_id
@@ -163,6 +165,7 @@ ORDER BY r.account_id, r.peer_type, r.peer_id`)
 			&target.LastBatchStatus,
 			&target.LastBatchAttempts,
 			&lastBatch,
+			&target.LastBatchID,
 		); err != nil {
 			return nil, fmt.Errorf("scan collection target: %w", err)
 		}
@@ -290,7 +293,7 @@ func (s *Service) ingestBatchTx(
 			if !matched {
 				continue
 			}
-			alert, err := s.insertAlert(ctx, tx, rule, message, keyword, now)
+			alert, err := s.insertAlert(ctx, input.BatchID, tx, rule, message, keyword, now)
 			if err != nil {
 				return IngestBatchResult{}, err
 			}

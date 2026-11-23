@@ -583,6 +583,7 @@ INSERT INTO monitor_alerts (
 		t.Fatalf("GetAlert() error = %v", err)
 	}
 	if alert.Severity != "medium" ||
+		alert.BatchID != "" ||
 		alert.UpdatedAt.Format(time.RFC3339) != createdAt ||
 		alert.DeliveryState != "" {
 		t.Fatalf("migrated alert = %+v", alert)

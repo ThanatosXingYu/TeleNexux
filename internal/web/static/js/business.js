@@ -642,6 +642,14 @@
     const listenerState = document.querySelector("[data-monitor-listener-state]");
     const alertList = document.querySelector("[data-monitor-alerts]");
     const notice = document.querySelector("[data-monitor-notice]");
+    const batchDialog = document.getElementById("collection-batch-dialog");
+    const batchTitle = batchDialog?.querySelector("[data-collection-batch-title]");
+    const batchSummary = batchDialog?.querySelector("[data-collection-batch-summary]");
+    const batchFacts = batchDialog?.querySelector("[data-collection-batch-facts]");
+    const batchTimeline = batchDialog?.querySelector("[data-collection-batch-timeline]");
+    const batchAlerts = batchDialog?.querySelector("[data-collection-batch-alerts]");
+    const batchAlertsWrap = batchDialog?.querySelector("[data-collection-batch-alerts-wrap]");
+    const batchError = batchDialog?.querySelector("[data-collection-batch-error]");
     let accounts = [];
     let loading = false;
 
@@ -711,6 +719,16 @@
         appendCell(row, target.last_error
           ? element("span", "badge badge-red", target.last_error)
           : "—");
+        const actionCell = document.createElement("td");
+        if (target.last_batch_id) {
+          const button = element("button", "text-button", "批次详情");
+          button.type = "button";
+          button.dataset.batchDetail = target.last_batch_id;
+          actionCell.append(button);
+        } else {
+          actionCell.textContent = "—";
+        }
+        row.append(actionCell);
         healthBody.append(row);
       });
       healthWrap?.toggleAttribute("hidden", targets.length === 0);
@@ -815,6 +833,148 @@
             : "等待连接";
       }
     };
+
+    const batchStatusLabel = (status) => ({
+      completed: "已完成",
+      partial: "部分成功",
+      failed: "失败",
+      failure_window: "失败窗口",
+    }[status] || status || "未知");
+
+    const timelineStateLabel = (state) => ({
+      healthy: "正常",
+      degraded: "需关注",
+      unavailable: "失败",
+      not_applicable: "未发生",
+    }[state] || "未知");
+
+    const renderBatchFacts = (detail, edge) => {
+      if (!batchFacts) {
+        return;
+      }
+      const account = accountMapFrom(accounts).get(Number(detail.account_id));
+      const facts = [
+        ["账号", account ? accountLabel(account) : `账号 ${detail.account_id}`],
+        ["会话", `${detail.peer_title || peerLabels[detail.peer_type] || detail.peer_type} · ${detail.peer_id}`],
+        ["来源", detail.source || "未记录"],
+        ["状态", batchStatusLabel(detail.status)],
+        ["读取范围", `checkpoint ${detail.checkpoint_before} → ${detail.checkpoint_after}`],
+        ["读取结果", `${detail.fetched_count} 条消息 · ${detail.event_count} 个证据事件 · ${detail.inserted_count} 条新投影`],
+        ["证据序列", detail.evidence_first_sequence || detail.evidence_last_sequence
+          ? `${detail.evidence_first_sequence} — ${detail.evidence_last_sequence}`
+          : "本批次没有证据事件"],
+        ["索引快照", detail.index_detail || "未记录"],
+        ["当前监听", edge.listener_connected
+          ? "已连接；这是当前状态，不代表批次执行时点"
+          : edge.listener_error || "未连接；轮询补漏仍会继续"],
+        ["内容哈希", detail.payload_sha256 || "未记录"],
+      ];
+      batchFacts.replaceChildren(...facts.map(([label, value]) => {
+        const group = document.createElement("div");
+        group.append(element("dt", "", label), element("dd", "", value));
+        return group;
+      }));
+    };
+
+    const renderBatchTimeline = (items) => {
+      if (!batchTimeline) {
+        return;
+      }
+      batchTimeline.replaceChildren(...(items || []).map((item) => {
+        const line = document.createElement("li");
+        line.className = "collection-timeline-item";
+        line.dataset.state = item.state || "not_applicable";
+        const marker = element("span", "collection-timeline-marker");
+        marker.setAttribute("aria-hidden", "true");
+        const copy = element("div", "collection-timeline-copy");
+        const heading = element("div", "collection-timeline-heading");
+        heading.append(
+          element("strong", "", item.label || "阶段"),
+          element("time", "", item.at ? formatDate(item.at) : timelineStateLabel(item.state)),
+        );
+        copy.append(heading, element("p", "", item.detail || "未记录"));
+        line.append(marker, copy);
+        return line;
+      }));
+    };
+
+    const openBatch = async (batchID, trigger) => {
+      if (!batchDialog || !batchID) {
+        return;
+      }
+      showNotice(batchError);
+      if (batchTitle) {
+        batchTitle.textContent = `批次 ${batchID}`;
+      }
+      if (batchSummary) {
+        batchSummary.textContent = "正在读取真实采集记录...";
+      }
+      batchFacts?.replaceChildren();
+      batchTimeline?.replaceChildren();
+      batchAlerts?.replaceChildren();
+      batchAlertsWrap?.toggleAttribute("hidden", true);
+      if (typeof batchDialog.showModal === "function") {
+        batchDialog.showModal();
+      } else {
+        batchDialog.setAttribute("open", "");
+      }
+      trigger.disabled = true;
+      try {
+        const payload = await api(`/api/v1/monitor/batches/${encodeURIComponent(batchID)}`);
+        const detail = payload?.batch || payload || {};
+        const edge = payload?.edge || {};
+        if (batchTitle) {
+          batchTitle.textContent = `批次 ${detail.batch_id || batchID}`;
+        }
+        if (batchSummary) {
+          batchSummary.textContent = `${batchStatusLabel(detail.status)} · ${formatDate(detail.started_at)} — ${formatDate(detail.finished_at)}`;
+        }
+        renderBatchFacts(detail, edge);
+        renderBatchTimeline(detail.timeline);
+        const alerts = Array.isArray(detail.alerts) ? detail.alerts : [];
+        batchAlertsWrap?.toggleAttribute("hidden", alerts.length === 0);
+        if (batchAlerts) {
+          batchAlerts.replaceChildren(...alerts.map((alert) => {
+            const item = document.createElement("div");
+            item.className = "business-list-item";
+            const heading = element("div", "business-list-heading");
+            heading.append(
+              element("strong", "", `${alert.rule_name || "监控规则"} v${alert.rule_version || "?"}`),
+              element("span", "badge badge-neutral", alert.delivery_state === "failed"
+                ? "通知失败"
+                : alert.delivery_state === "queued"
+                  ? "等待投递"
+                  : alert.delivery_state === "delivered"
+                    ? "通知已投递"
+                    : "无投递记录"),
+            );
+            item.append(
+              heading,
+              element("p", "", `告警 #${alert.id} · 消息 ${alert.message_id} · ${alert.severity || "medium"} · ${alert.state}`),
+              element("small", "", alert.delivery_error || `${Number(alert.delivery_attempts) || 0} 次投递尝试`),
+            );
+            return item;
+          }));
+        }
+      } catch (requestError) {
+        if (batchSummary) {
+          batchSummary.textContent = "批次详情读取失败";
+        }
+        showNotice(batchError, requestError.message, true);
+      } finally {
+        trigger.disabled = false;
+      }
+    };
+
+    batchDialog?.querySelectorAll("[data-collection-batch-close]").forEach((button) => {
+      button.addEventListener("click", () => batchDialog.close());
+    });
+    healthBody?.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-batch-detail]");
+      if (button) {
+        openBatch(button.dataset.batchDetail, button);
+      }
+    });
 
     const load = async () => {
       if (loading) {

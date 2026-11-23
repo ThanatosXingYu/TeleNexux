@@ -148,6 +148,7 @@ type NotificationChannel struct {
 
 type Alert struct {
 	ID             int64      `json:"id"`
+	BatchID        string     `json:"batch_id,omitempty"`
 	RuleID         int64      `json:"rule_id"`
 	RuleName       string     `json:"rule_name"`
 	RuleVersion    int        `json:"rule_version"`
@@ -393,6 +394,7 @@ BEGIN
 END;
 CREATE TABLE IF NOT EXISTS monitor_alerts (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	batch_id TEXT NOT NULL DEFAULT '',
 	rule_id INTEGER NOT NULL,
 	rule_version INTEGER NOT NULL DEFAULT 1,
 	account_id INTEGER NOT NULL,
@@ -418,6 +420,7 @@ CREATE INDEX IF NOT EXISTS monitor_alerts_state_created_idx
 CREATE TABLE IF NOT EXISTS notification_deliveries (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	alert_id INTEGER NOT NULL,
+	batch_id TEXT NOT NULL DEFAULT '',
 	channel_id INTEGER NOT NULL,
 	channel_kind TEXT NOT NULL,
 	state TEXT NOT NULL CHECK (state IN ('queued', 'delivered', 'failed')),
@@ -822,6 +825,7 @@ FROM monitor_rules`); err != nil {
 		definition string
 	}{
 		{name: "rule_version", definition: "rule_version INTEGER NOT NULL DEFAULT 1"},
+		{name: "batch_id", definition: "batch_id TEXT NOT NULL DEFAULT ''"},
 		{name: "severity", definition: "severity TEXT NOT NULL DEFAULT 'medium'"},
 		{name: "assigned_to", definition: "assigned_to TEXT NOT NULL DEFAULT ''"},
 		{name: "acknowledged_by", definition: "acknowledged_by TEXT NOT NULL DEFAULT ''"},
@@ -845,6 +849,14 @@ FROM monitor_rules`); err != nil {
 	if err := s.ensureColumn(
 		ctx,
 		"notification_deliveries",
+		"batch_id",
+		"batch_id TEXT NOT NULL DEFAULT ''",
+	); err != nil {
+		return err
+	}
+	if err := s.ensureColumn(
+		ctx,
+		"notification_deliveries",
 		"failure_alerted_at",
 		"failure_alerted_at TEXT NOT NULL DEFAULT ''",
 	); err != nil {
@@ -854,6 +866,11 @@ FROM monitor_rules`); err != nil {
 CREATE INDEX IF NOT EXISTS notification_deliveries_retry_idx
 	ON notification_deliveries(state, next_attempt_at, id)`); err != nil {
 		return fmt.Errorf("create notification retry index: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `
+CREATE INDEX IF NOT EXISTS notification_deliveries_batch_idx
+	ON notification_deliveries(batch_id, id)`); err != nil {
+		return fmt.Errorf("create notification batch index: %w", err)
 	}
 	if _, err := s.db.ExecContext(ctx, `
 UPDATE monitor_alerts SET updated_at = created_at WHERE updated_at = ''`); err != nil {
@@ -1904,6 +1921,7 @@ func (r Rule) AppliesTo(message MessageRecord) bool {
 
 func (s *Service) insertAlert(
 	ctx context.Context,
+	batchID string,
 	tx *sql.Tx,
 	rule Rule,
 	message MessageRecord,
@@ -1936,9 +1954,10 @@ LIMIT 1`, rule.ID).Scan(&lastAlertAt)
 	}
 	result, err := tx.ExecContext(ctx, `
 INSERT OR IGNORE INTO monitor_alerts (
-	rule_id, rule_version, account_id, peer_type, peer_id, peer_title, message_id,
+	batch_id, rule_id, rule_version, account_id, peer_type, peer_id, peer_title, message_id,
 	matched_keyword, message_preview, state, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+		batchID,
 		rule.ID,
 		rule.Version,
 		rule.AccountID,
@@ -1970,6 +1989,7 @@ INSERT OR IGNORE INTO monitor_alerts (
 	}
 	alert := Alert{
 		ID:             id,
+		BatchID:        batchID,
 		RuleID:         rule.ID,
 		RuleName:       rule.Name,
 		RuleVersion:    rule.Version,
@@ -1999,11 +2019,12 @@ INSERT OR IGNORE INTO monitor_alerts (
 	}
 	delivery, err := tx.ExecContext(ctx, `
 INSERT INTO notification_deliveries (
-	alert_id, channel_id, channel_kind, state, attempt_count,
+	alert_id, batch_id, channel_id, channel_kind, state, attempt_count,
 	last_attempt_at, delivered_at, next_attempt_at, error_text,
 	failure_alerted_at, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, '', '', '', ?, ?)`,
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', '', ?, ?)`,
 		alert.ID,
+		batchID,
 		rule.NotificationChannelID,
 		rule.NotificationChannelKind,
 		deliveryState,
@@ -2042,7 +2063,7 @@ INSERT INTO monitor_alert_events (
 }
 
 const selectAlertQuery = `
-SELECT a.id, a.rule_id,
+SELECT a.id, a.batch_id, a.rule_id,
 	COALESCE(
 		(SELECT rv.name FROM monitor_rule_versions rv
 		 WHERE rv.rule_id = a.rule_id AND rv.version = a.rule_version),
@@ -2919,6 +2940,7 @@ func scanAlert(row scanner) (Alert, error) {
 	)
 	if err := row.Scan(
 		&item.ID,
+		&item.BatchID,
 		&item.RuleID,
 		&item.RuleName,
 		&item.AccountID,

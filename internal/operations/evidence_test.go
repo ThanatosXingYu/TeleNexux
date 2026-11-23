@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -445,6 +446,111 @@ func TestRecordBatchFailureUpdatesCollectionHealth(t *testing.T) {
 	if summary.TargetCount != 1 || summary.ConsecutiveFailures != 1 ||
 		summary.NeverSuccessfulTargets != 1 {
 		t.Fatalf("MonitorSummary() = %+v", summary)
+	}
+}
+
+func TestCollectionBatchDetailExplainsRecordedStages(t *testing.T) {
+	ctx := context.Background()
+	service := newTestService(t)
+	now := time.Date(2026, 11, 24, 9, 30, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+	if _, err := service.CreateRule(
+		ctx,
+		"Batch evidence",
+		7,
+		"chat",
+		42,
+		"Ops",
+		[]string{"sensitive"},
+	); err != nil {
+		t.Fatalf("CreateRule() error = %v", err)
+	}
+	const sensitiveBody = "sensitive body must not appear in batch status"
+	result, err := service.IngestBatch(ctx, IngestBatchInput{
+		BatchID:         "batch-detail",
+		Source:          "scheduler",
+		AccountID:       7,
+		PeerType:        "chat",
+		PeerID:          42,
+		PeerTitle:       "Ops",
+		CheckpointAfter: 101,
+		Complete:        true,
+		Messages: []MessageRecord{{
+			AccountID: 7,
+			PeerType:  "chat",
+			PeerID:    42,
+			PeerTitle: "Ops",
+			MessageID: 101,
+			Sender:    "Alice",
+			Text:      sensitiveBody,
+			SentAt:    now,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("IngestBatch() error = %v", err)
+	}
+	if len(result.Alerts) != 1 || result.Alerts[0].BatchID != "batch-detail" {
+		t.Fatalf("IngestBatch() alerts = %+v", result.Alerts)
+	}
+	detail, err := service.GetCollectionBatch(ctx, "batch-detail", []AccountListenerHealth{{
+		AccountID:       7,
+		Connected:       true,
+		LastConnectedAt: &now,
+	}})
+	if err != nil {
+		t.Fatalf("GetCollectionBatch() error = %v", err)
+	}
+	if detail.EventCount != 1 || detail.EvidenceFirstSequence <= 0 ||
+		detail.EvidenceLastSequence != detail.EvidenceFirstSequence ||
+		detail.IndexState != AccountCapabilityHealthy ||
+		len(detail.Alerts) != 1 ||
+		detail.Alerts[0].DeliveryState != "delivered" {
+		t.Fatalf("batch detail = %+v", detail)
+	}
+	codes := make([]string, 0, len(detail.Timeline))
+	for _, event := range detail.Timeline {
+		codes = append(codes, event.Code)
+		if strings.Contains(event.Detail, "sensitive body") {
+			t.Fatalf("timeline leaked message body: %+v", event)
+		}
+	}
+	for _, code := range []string{
+		"listener", "batch_started", "read_range", "evidence",
+		"checkpoint", "index", "notification",
+	} {
+		if !slices.Contains(codes, code) {
+			t.Errorf("timeline missing stage %q: %v", code, codes)
+		}
+	}
+
+	failedAt := now.Add(time.Hour)
+	service.now = func() time.Time { return failedAt }
+	if _, err := service.RecordCollectionFailure(ctx, IngestBatchInput{
+		BatchID:          "batch-failed-detail",
+		Source:           "scheduler",
+		AccountID:        7,
+		PeerType:         "chat",
+		PeerID:           42,
+		PeerTitle:        "Ops",
+		CheckpointBefore: 101,
+	}, errors.New("Telegram unavailable")); err != nil {
+		t.Fatalf("RecordCollectionFailure() error = %v", err)
+	}
+	failed, err := service.GetCollectionBatch(ctx, "batch-failed-detail", nil)
+	if err != nil {
+		t.Fatalf("GetCollectionBatch(failed) error = %v", err)
+	}
+	if failed.CheckpointAfter != failed.CheckpointBefore || failed.Error == "" {
+		t.Fatalf("failed batch checkpoint/error = %+v", failed)
+	}
+	foundFailure := false
+	for _, event := range failed.Timeline {
+		if event.Code == "checkpoint" && event.State == AccountCapabilityUnavailable {
+			foundFailure = true
+		}
+	}
+	if !foundFailure {
+		t.Fatalf("failed batch timeline did not block checkpoint: %+v", failed.Timeline)
 	}
 }
 

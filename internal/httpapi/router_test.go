@@ -3413,6 +3413,132 @@ func TestMonitorStatusIncludesCollectionHealth(t *testing.T) {
 	}
 }
 
+func TestMonitorBatchDetailRequiresReadAndReturnsTimeline(t *testing.T) {
+	ctx := context.Background()
+	operationsService, err := operations.Open(
+		ctx,
+		filepath.Join(t.TempDir(), "monitor-batch-api.db"),
+	)
+	if err != nil {
+		t.Fatalf("operations.Open() error = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := operationsService.Close(); err != nil {
+			t.Errorf("operations.Close() error = %v", err)
+		}
+	})
+	if _, err := operationsService.CreateRule(
+		ctx,
+		"Batch timeline",
+		7,
+		"chat",
+		42,
+		"Ops",
+		[]string{"alert"},
+	); err != nil {
+		t.Fatalf("CreateRule() error = %v", err)
+	}
+	now := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
+	if _, err := operationsService.IngestBatch(ctx, operations.IngestBatchInput{
+		BatchID:         "api-batch-detail",
+		Source:          "scheduler",
+		AccountID:       7,
+		PeerType:        "chat",
+		PeerID:          42,
+		PeerTitle:       "Ops",
+		CheckpointAfter: 77,
+		Complete:        true,
+		Messages: []operations.MessageRecord{{
+			AccountID: 7,
+			PeerType:  "chat",
+			PeerID:    42,
+			PeerTitle: "Ops",
+			MessageID: 77,
+			Sender:    "Alice",
+			Text:      "alert body",
+			SentAt:    now,
+		}},
+	}); err != nil {
+		t.Fatalf("IngestBatch() error = %v", err)
+	}
+	handler := newTestHandlerWithOperations(&fakeAccountService{}, nil, operationsService)
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/monitor/batches/api-batch-detail",
+		nil,
+	)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("batch detail status = %d; body: %s", recorder.Code, recorder.Body.String())
+	}
+	var payload struct {
+		Batch operations.CollectionBatchDetail `json:"batch"`
+		Edge  operations.CollectionBatchEdge   `json:"edge"`
+	}
+	if err := json.NewDecoder(recorder.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode batch detail: %v", err)
+	}
+	if payload.Batch.BatchID != "api-batch-detail" ||
+		payload.Batch.EventCount != 1 ||
+		len(payload.Batch.Alerts) != 1 ||
+		len(payload.Batch.Timeline) < 6 ||
+		strings.Contains(recorder.Body.String(), "alert body") {
+		t.Fatalf("batch detail payload = %+v; body: %s", payload, recorder.Body.String())
+	}
+
+	missing := httptest.NewRecorder()
+	handler.ServeHTTP(missing, httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/monitor/batches/missing",
+		nil,
+	))
+	if missing.Code != http.StatusNotFound ||
+		!strings.Contains(missing.Body.String(), `"code":"batch_not_found"`) {
+		t.Fatalf("missing batch status = %d; body: %s", missing.Code, missing.Body.String())
+	}
+
+	manager, _, _ := testAuthentication()
+	if _, err := manager.CreateUser("viewer", "strong-password-456", auth.RoleViewer); err != nil {
+		t.Fatalf("CreateUser() error = %v", err)
+	}
+	viewerToken, viewer, err := manager.CreateUserSession("viewer", auth.RoleViewer)
+	if err != nil {
+		t.Fatalf("CreateUserSession() error = %v", err)
+	}
+	webHandler, err := web.New()
+	if err != nil {
+		t.Fatalf("web.New() error = %v", err)
+	}
+	viewerHandler := New(
+		&fakeAccountService{}, nil, nil, nil, manager, webHandler.Handler(),
+		slog.New(slog.NewTextHandler(io.Discard, nil)), nil, operationsService, nil,
+	).Handler()
+	viewerRecorder := httptest.NewRecorder()
+	viewerRequest := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/monitor/batches/api-batch-detail",
+		nil,
+	)
+	viewerRequest.AddCookie(&http.Cookie{Name: auth.CookieName, Value: viewerToken})
+	viewerRequest.AddCookie(&http.Cookie{Name: auth.CSRFCookie, Value: viewer.CSRF})
+	viewerHandler.ServeHTTP(viewerRecorder, viewerRequest)
+	if viewerRecorder.Code != http.StatusOK {
+		t.Fatalf("viewer batch detail status = %d; body: %s",
+			viewerRecorder.Code, viewerRecorder.Body.String())
+	}
+	anonymous := httptest.NewRecorder()
+	viewerHandler.ServeHTTP(anonymous, httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/monitor/batches/api-batch-detail",
+		nil,
+	))
+	if anonymous.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous batch detail status = %d; body: %s",
+			anonymous.Code, anonymous.Body.String())
+	}
+}
+
 func TestEvidenceManifestAPIIncludesIntegritySummary(t *testing.T) {
 	ctx := context.Background()
 	operationsService, err := operations.Open(

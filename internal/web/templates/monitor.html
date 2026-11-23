@@ -79,7 +79,7 @@
   </div>
   <div class="business-table-wrap" data-monitor-health-wrap hidden>
     <table class="business-table">
-      <thead><tr><th>账号与目标</th><th>最近成功</th><th>Checkpoint 延迟</th><th>连续失败</th><th>积压与批次</th><th>最近错误</th></tr></thead>
+      <thead><tr><th>账号与目标</th><th>最近成功</th><th>Checkpoint 延迟</th><th>连续失败</th><th>积压与批次</th><th>最近错误</th><th>操作</th></tr></thead>
       <tbody data-monitor-health-body></tbody>
     </table>
   </div>
@@ -89,6 +89,35 @@
     <p>启用监控规则后，这里会显示每个账号与会话的真实采集健康状态。</p>
   </div>
 </section>
+
+<dialog class="account-dialog collection-batch-dialog" id="collection-batch-dialog"
+  aria-labelledby="collection-batch-title">
+  <div class="dialog-card">
+    <div class="dialog-header">
+      <div>
+        <p class="eyebrow">采集批次</p>
+        <h2 id="collection-batch-title" data-collection-batch-title>批次详情</h2>
+        <p class="muted" data-collection-batch-summary>正在读取批次记录...</p>
+      </div>
+      <button class="tool-button" type="button" data-collection-batch-close aria-label="关闭批次详情">
+        <span class="icon icon-x" aria-hidden="true"></span>
+      </button>
+    </div>
+    <dl class="collection-batch-facts" data-collection-batch-facts></dl>
+    <div class="collection-batch-legend">
+      <span><i class="health-dot health-dot-healthy" aria-hidden="true"></i>正常</span>
+      <span><i class="health-dot health-dot-degraded" aria-hidden="true"></i>需关注</span>
+      <span><i class="health-dot health-dot-unavailable" aria-hidden="true"></i>失败</span>
+      <span><i class="health-dot health-dot-not-applicable" aria-hidden="true"></i>未发生</span>
+    </div>
+    <ol class="collection-timeline" data-collection-batch-timeline></ol>
+    <section class="collection-batch-alerts" data-collection-batch-alerts-wrap hidden>
+      <h3>关联告警</h3>
+      <div class="business-list" data-collection-batch-alerts></div>
+    </section>
+    <p class="form-notice form-notice-error" data-collection-batch-error hidden></p>
+  </div>
+</dialog>
 
 <section class="card">
   <div class="card-header">
