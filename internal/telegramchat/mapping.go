@@ -68,6 +68,10 @@ func mapDialogs(result tg.MessagesDialogsClass, limit int) (ChatPage, error) {
 		}
 		title, username := displayPeer(identity, usersByID, chatsByID)
 		preview, sentAt := messageSummary(lastByPeer[identity])
+		var lastMessage *time.Time
+		if !sentAt.IsZero() {
+			lastMessage = &sentAt
+		}
 		items = append(items, Chat{
 			ID:          fmt.Sprintf("%s:%d", identity.kind, identity.id),
 			Type:        identity.kind,
@@ -75,7 +79,7 @@ func mapDialogs(result tg.MessagesDialogsClass, limit int) (ChatPage, error) {
 			Title:       title,
 			Username:    username,
 			Preview:     preview,
-			LastMessage: sentAt,
+			LastMessage: lastMessage,
 			UnreadCount: dialog.GetUnreadCount(),
 			Pinned:      dialog.GetPinned(),
 			HasAvatar:   peerHasAvatar(identity, usersByID, chatsByID),

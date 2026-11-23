@@ -44,16 +44,16 @@ func (e *FloodWaitError) Unwrap() error {
 }
 
 type Chat struct {
-	ID          string    `json:"id"`
-	Type        string    `json:"type"`
-	PeerID      int64     `json:"peer_id"`
-	Title       string    `json:"title"`
-	Username    string    `json:"username,omitempty"`
-	Preview     string    `json:"preview"`
-	LastMessage time.Time `json:"last_message_at"`
-	UnreadCount int       `json:"unread_count"`
-	Pinned      bool      `json:"pinned"`
-	HasAvatar   bool      `json:"has_avatar"`
+	ID          string     `json:"id"`
+	Type        string     `json:"type"`
+	PeerID      int64      `json:"peer_id"`
+	Title       string     `json:"title"`
+	Username    string     `json:"username,omitempty"`
+	Preview     string     `json:"preview"`
+	LastMessage *time.Time `json:"last_message_at,omitempty"`
+	UnreadCount int        `json:"unread_count"`
+	Pinned      bool       `json:"pinned"`
+	HasAvatar   bool       `json:"has_avatar"`
 }
 
 type ChatPage struct {

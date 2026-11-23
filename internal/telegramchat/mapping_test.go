@@ -48,6 +48,16 @@ func TestMapDialogsBuildsStableChatItems(t *testing.T) {
 	if page.Items[1].ID != "channel:84" || page.Items[1].Title != "Telegram News" {
 		t.Fatalf("channel dialog = %+v", page.Items[1])
 	}
+	if page.Items[1].LastMessage != nil {
+		t.Fatalf("channel without a summary message must not invent a timestamp: %+v", page.Items[1])
+	}
+	encoded, err := json.Marshal(page.Items[1])
+	if err != nil {
+		t.Fatalf("marshal channel dialog: %v", err)
+	}
+	if strings.Contains(string(encoded), "last_message_at") {
+		t.Fatalf("missing timestamp must be omitted, got %s", encoded)
+	}
 }
 
 func TestMapMessagesSortsNewestFirstAndPaginates(t *testing.T) {
