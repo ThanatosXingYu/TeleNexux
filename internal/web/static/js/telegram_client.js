@@ -1063,6 +1063,11 @@
     if (!chat) {
       return;
     }
+    const keepProfileOpen = Boolean(
+      options.keepProfileOpen &&
+      elements.profilePanel &&
+      !elements.profilePanel.hidden,
+    );
     if (state.selectedChat &&
         (state.selectedChat.id || `${state.selectedChat.type}:${state.selectedChat.peer_id}`) ===
           (chat.id || `${chat.type}:${chat.peer_id}`)) {
@@ -1128,6 +1133,10 @@
       });
     } else if (!haveCachedMessages) {
       showNotice(elements.messagesError, "正在确认真实授权状态，暂不发起 Telegram 请求。");
+    }
+    if (keepProfileOpen) {
+      updateProfile(state.selectedChat);
+      setProfileOpen(true);
     }
   };
 
@@ -2448,7 +2457,7 @@
       } else {
         hideReloginAction();
         if (state.selectedChat) {
-          selectChat(state.selectedChat);
+          selectChat(state.selectedChat, {keepProfileOpen: true});
         }
       }
       return online;

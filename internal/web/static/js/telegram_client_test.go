@@ -102,6 +102,7 @@ func TestTelegramClientScriptBehaviors(t *testing.T) {
 		`mediaChanged(previous, message)`,
 		`const cached = cachedMessagesFresh(state.messageCache.get(chatKey));`,
 		`selectChat(chat, {deferMessages: true});`,
+		`selectChat(state.selectedChat, {keepProfileOpen: true})`,
 		`const restored = await restoreServerConversation(chat);`,
 		`loadMessages(restored ? "latest" : "initial"`,
 		`const cachedWindowNextBeforeID = (allMessages, retainedMessages, serverNextBeforeID) => {`,
