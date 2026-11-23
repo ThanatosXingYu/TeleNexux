@@ -492,6 +492,17 @@ func TestCollectionBatchDetailExplainsRecordedStages(t *testing.T) {
 	if len(result.Alerts) != 1 || result.Alerts[0].BatchID != "batch-detail" {
 		t.Fatalf("IngestBatch() alerts = %+v", result.Alerts)
 	}
+	deliveredAt := now.Add(30 * time.Second)
+	if _, err := service.db.ExecContext(ctx, `
+UPDATE notification_deliveries
+SET delivered_at = ?, last_attempt_at = ?
+WHERE alert_id = ?`,
+		deliveredAt.Format(time.RFC3339Nano),
+		deliveredAt.Format(time.RFC3339Nano),
+		result.Alerts[0].ID,
+	); err != nil {
+		t.Fatalf("set notification delivery time: %v", err)
+	}
 	detail, err := service.GetCollectionBatch(ctx, "batch-detail", []AccountListenerHealth{{
 		AccountID:       7,
 		Connected:       true,
@@ -521,6 +532,19 @@ func TestCollectionBatchDetailExplainsRecordedStages(t *testing.T) {
 		if !slices.Contains(codes, code) {
 			t.Errorf("timeline missing stage %q: %v", code, codes)
 		}
+	}
+	var notificationAt *time.Time
+	for _, event := range detail.Timeline {
+		if event.Code == "notification" {
+			notificationAt = event.At
+		}
+	}
+	if notificationAt == nil || detail.Alerts[0].DeliveredAt == nil ||
+		!notificationAt.Equal(*detail.Alerts[0].DeliveredAt) ||
+		!notificationAt.Equal(deliveredAt) ||
+		notificationAt.Equal(detail.Alerts[0].CreatedAt) {
+		t.Fatalf("notification timeline must use delivery time, event = %+v, alert = %+v",
+			notificationAt, detail.Alerts[0])
 	}
 
 	failedAt := now.Add(time.Hour)

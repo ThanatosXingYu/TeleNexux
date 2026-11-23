@@ -401,24 +401,37 @@ func buildCollectionTimeline(
 			state := AccountCapabilityHealthy
 			detailText := fmt.Sprintf("规则 %s v%d；告警 #%d %s",
 				alert.RuleName, alert.RuleVersion, alert.ID, alert.State)
+			notificationAt := &alert.CreatedAt
 			if alert.DeliveryState == "failed" {
 				state = AccountCapabilityUnavailable
 				detailText += "；通知投递最终失败，告警仍可在站内查看"
+				if alert.DeliveryLastAt != nil {
+					notificationAt = alert.DeliveryLastAt
+				}
 				if alert.DeliveryError != "" {
 					detailText += "：" + alert.DeliveryError
 				}
 			} else if alert.DeliveryState == "queued" {
 				state = AccountCapabilityDegraded
 				detailText += fmt.Sprintf("；通知等待投递（已尝试 %d 次）", alert.DeliveryAttempts)
+				if alert.DeliveryLastAt != nil {
+					notificationAt = alert.DeliveryLastAt
+				}
 			} else if alert.DeliveryState == "delivered" {
 				detailText += "；通知已投递"
+				if alert.DeliveredAt != nil {
+					notificationAt = alert.DeliveredAt
+				}
 			} else {
 				state = AccountCapabilityNotApplicable
-				detailText += "；没有通知投递记录"
+				detailText += "；没有通知投递记录；时间点为告警创建时间"
+			}
+			if alert.NextDeliveryAt != nil {
+				detailText += "；下次尝试 " + alert.NextDeliveryAt.Format(time.RFC3339)
 			}
 			items = append(items, CollectionTimelineEvent{
 				Code: "notification", Label: "通知投递", State: state,
-				At: &alert.CreatedAt, Detail: detailText, Recorded: true,
+				At: notificationAt, Detail: detailText, Recorded: true,
 			})
 		}
 	}
