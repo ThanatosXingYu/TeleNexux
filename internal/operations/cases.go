@@ -117,6 +117,7 @@ type CaseDetail struct {
 
 type CaseSourceChain struct {
 	ReferenceID  int64              `json:"reference_id"`
+	AlertID      int64              `json:"alert_id,omitempty"`
 	Kind         string             `json:"kind"`
 	Label        string             `json:"label"`
 	DataState    string             `json:"data_state"`
@@ -972,6 +973,7 @@ func (s *Service) listCaseSourceChains(
 			)
 			if keyOK {
 				if alert := messageAlerts[key.encode()]; alert.ID > 0 {
+					chain.AlertID = alert.ID
 					chain.Rule = alert.Rule
 					chain.Delivery = alert.Delivery
 				}
@@ -981,6 +983,7 @@ func (s *Service) listCaseSourceChains(
 		case CaseReferenceAlert:
 			chain.Batch = batchItems[reference.BatchID]
 			if alert := alerts[reference.AlertID]; alert.ID > 0 {
+				chain.AlertID = alert.ID
 				chain.Rule = alert.Rule
 				chain.Delivery = alert.Delivery
 			}

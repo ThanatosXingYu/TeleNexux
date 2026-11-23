@@ -1,7 +1,7 @@
 {{define "monitor_alerts.html"}}
 <section class="account-toolbar" aria-label="告警筛选">
   <div class="account-toolbar-summary">
-    <span><strong data-alert-total>—</strong> 条记录</span>
+    <span>当前显示 <strong data-alert-visible-count>—</strong> 条</span>
     <label class="inline-filter">
       <span>状态</span>
       <select data-alert-state>
@@ -29,6 +29,9 @@
 
 <section class="card">
   <div class="business-list" data-alerts-list></div>
+  <p class="muted" data-alert-limit-notice hidden>
+    当前筛选最多显示 100 条，可能还有更多记录。
+  </p>
   <div class="empty-state compact" data-alerts-empty hidden>
     <span class="empty-icon"><span class="icon icon-bell-ring" aria-hidden="true"></span></span>
     <h2>没有符合条件的告警</h2>

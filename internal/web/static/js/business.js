@@ -381,7 +381,8 @@
   const renderCompactAlert = (alert) => {
     const row = document.createElement("a");
     row.className = "business-compact-row";
-    row.href = "/monitor/alerts";
+    row.href = `/monitor/alerts?state=${encodeURIComponent(alert.state || "pending")}` +
+      `&alert=${encodeURIComponent(alert.id)}`;
     const icon = element("span", "business-row-icon business-row-icon-alert");
     icon.append(element("span", "icon icon-bell-ring"));
     const copy = element("span", "business-row-copy");
@@ -473,7 +474,7 @@
       link.href = `/accounts/${encodeURIComponent(accountID)}/web`;
       link.textContent = `打开会话账号 ${accountID}`;
     } else if (type === "monitor_alert") {
-      link.href = "/monitor/alerts";
+      link.href = `/monitor/alerts?alert=${encodeURIComponent(id)}`;
       link.textContent = "打开告警记录";
     } else if (type === "monitor_rule") {
       link.href = "/monitor/tasks";
@@ -726,7 +727,8 @@
       }
       const actions = element("div", "notification-center-item-actions");
       const alertLink = element("a", "text-link", "查看告警");
-      alertLink.href = `/monitor/alerts?state=${encodeURIComponent(item.alert_state || "pending")}`;
+      alertLink.href = `/monitor/alerts?state=${encodeURIComponent(item.alert_state || "pending")}` +
+        `&alert=${encodeURIComponent(item.alert_id)}`;
       actions.append(alertLink);
       if (item.batch_id) {
         const batchLink = element("a", "text-link", "批次详情");
@@ -1481,6 +1483,7 @@
     const batchError = batchDialog?.querySelector("[data-collection-batch-error]");
     let accounts = [];
     let loading = false;
+    let lastPendingCount = null;
 
     const renderRules = (rules) => {
       const accountMap = accountMapFrom(accounts);
@@ -1849,7 +1852,9 @@
       } else {
         batchDialog.setAttribute("open", "");
       }
-      trigger.disabled = true;
+      if (trigger) {
+        trigger.disabled = true;
+      }
       try {
         const payload = await api(`/api/v1/monitor/batches/${encodeURIComponent(batchID)}`);
         const detail = payload?.batch || payload || {};
@@ -1893,7 +1898,9 @@
         }
         showNotice(batchError, requestError.message, true);
       } finally {
-        trigger.disabled = false;
+        if (trigger) {
+          trigger.disabled = false;
+        }
       }
     };
 
@@ -1947,7 +1954,12 @@
           center,
         );
         setText("[data-monitor-rule-count]", rules.length);
-        setText("[data-monitor-pending-count]", alerts.length);
+        if (centerResult.status === "fulfilled") {
+          lastPendingCount = Number(center?.summary?.pending_alerts) || 0;
+          setText("[data-monitor-pending-count]", lastPendingCount);
+        } else if (lastPendingCount !== null) {
+          setText("[data-monitor-pending-count]", lastPendingCount);
+        }
         if (status) {
           createMonitorStatus(status, notice);
           renderAccounts(Array.isArray(status.accounts)
@@ -1977,6 +1989,9 @@
         ]
           .filter(([result]) => result.status === "rejected")
           .map(([result, label]) => `${label}：${result.reason.message}`);
+        if (centerResult.status === "rejected" && lastPendingCount === null) {
+          sectionErrors.push("待处理告警总数：暂时不可用");
+        }
         if (sectionErrors.length) {
           showNotice(notice, `${sectionErrors.join("；")}。其他区域仍显示上次读取结果。`, true);
         }
@@ -2003,7 +2018,14 @@
         button.disabled = false;
       }
     });
-    load();
+    const batchParameter = new URLSearchParams(window.location.search).get("batch")?.trim() || "";
+    load()
+      .then(() => {
+        if (batchParameter && batchParameter.length <= 128) {
+          openBatch(batchParameter);
+        }
+      })
+      .catch((requestError) => showNotice(notice, requestError.message, true));
     window.setInterval(() => {
       if (!document.hidden) {
         load();
@@ -2541,6 +2563,7 @@
     }
     const empty = document.querySelector("[data-alerts-empty]");
     const error = document.querySelector("[data-alerts-error]");
+    const limitNotice = document.querySelector("[data-alert-limit-notice]");
     const state = document.querySelector("[data-alert-state]");
     const delivery = document.querySelector("[data-alert-delivery]");
     const dialog = document.querySelector("#alert-action-dialog");
@@ -2555,6 +2578,7 @@
     const historyError = document.querySelector("[data-alert-history-error]");
     const historyTitle = document.querySelector("[data-alert-history-title]");
     const queryParams = new URLSearchParams(window.location.search);
+    const requestedAlertID = Number(queryParams.get("alert"));
     const requestedState = queryParams.get("state");
     if (state && ["pending", "acknowledged", "resolved", ""].includes(requestedState)) {
       state.value = requestedState;
@@ -2646,8 +2670,71 @@
       }
     };
 
+    const renderAlertCard = (alert) => {
+      const card = element("article", "business-list-item");
+      card.id = `alert-${Number(alert.id)}`;
+      card.dataset.alertId = String(alert.id);
+      const icon = element("span", "business-row-icon business-row-icon-alert");
+      icon.append(element("span", "icon icon-bell-ring"));
+      const copy = element("span", "business-list-copy");
+      const heading = element("span", "business-list-heading");
+      const currentState = stateMeta(alert.state);
+      const severity = severityMeta(alert.severity);
+      heading.append(
+        element(
+          "strong",
+          "",
+          `${alert.rule_name || "监控规则"}${alert.rule_version ? ` · v${alert.rule_version}` : ""}`,
+        ),
+        element("span", `badge ${severity.className}`, severity.label),
+        element("span", `badge ${currentState.className}`, currentState.label),
+      );
+      copy.append(
+        heading,
+        element("p", "", alert.message_preview || "监控命中"),
+        element("small", "", `${alert.peer_title || "会话"} · ${alert.notification_channel_name || "站内通知"} · ${formatDate(alert.created_at)}${alert.matched_keyword ? ` · 命中 ${alert.matched_keyword}` : ""}`),
+        element("small", "", `负责人：${alert.assigned_to || "未分派"}${alert.resolved_by ? ` · 解决人：${alert.resolved_by} · ${formatDate(alert.resolved_at)}` : alert.acknowledged_by ? ` · 确认人：${alert.acknowledged_by}` : ""}`),
+        element("small", "", alert.delivery_state === "delivered"
+          ? `投递成功 · ${formatDate(alert.delivery_at)}`
+          : alert.delivery_state === "queued"
+            ? `等待投递 · 第 ${Number(alert.delivery_attempts) || 0} 次尝试${
+              alert.delivery_next_attempt_at
+                ? ` · 下次 ${formatDate(alert.delivery_next_attempt_at)}`
+                : ""
+            }`
+            : alert.delivery_state === "failed"
+              ? `投递失败${alert.delivery_error ? ` · ${alert.delivery_error}` : ""}`
+              : "无投递记录"),
+      );
+      card.append(icon, copy);
+      const processButton = element("button", "button button-secondary button-compact", "处理告警");
+      processButton.type = "button";
+      processButton.addEventListener("click", () => {
+        actionForm.reset();
+        actionForm.elements.alert_id.value = String(alert.id);
+        actionSelect.value = currentState.action;
+        actionForm.elements.severity.value = alert.severity || "medium";
+        actionForm.elements.assignee.value = alert.assigned_to || "";
+        actionSummary.textContent = `${alert.rule_name || "监控规则"} · ${alert.message_preview || "监控命中"}`;
+        showNotice(actionNotice);
+        syncActionFields();
+        dialog.showModal();
+      });
+      const historyButton = element("button", "button button-secondary button-compact", "历史");
+      historyButton.type = "button";
+      historyButton.addEventListener("click", () => openHistory(alert));
+      const actions = element("span", "business-actions");
+      actions.append(processButton, historyButton);
+      card.append(actions);
+      return card;
+    };
+
     const load = async () => {
       showNotice(error);
+      document.querySelectorAll(".business-list-item.is-targeted").forEach((item) => {
+        item.classList.remove("is-targeted");
+        item.removeAttribute("aria-current");
+      });
       try {
         const query = new URLSearchParams({limit: "100"});
         if (state?.value) {
@@ -2658,65 +2745,38 @@
         }
         const payload = await api(`/api/v1/monitor/alerts?${query}`);
         const items = Array.isArray(payload?.items) ? payload.items : [];
-        list.replaceChildren(...items.map((alert) => {
-          const card = element("article", "business-list-item");
-          const icon = element("span", "business-row-icon business-row-icon-alert");
-          icon.append(element("span", "icon icon-bell-ring"));
-          const copy = element("span", "business-list-copy");
-          const heading = element("span", "business-list-heading");
-          const currentState = stateMeta(alert.state);
-          const severity = severityMeta(alert.severity);
-          heading.append(
-            element(
-              "strong",
-              "",
-              `${alert.rule_name || "监控规则"}${alert.rule_version ? ` · v${alert.rule_version}` : ""}`,
-            ),
-            element("span", `badge ${severity.className}`, severity.label),
-            element("span", `badge ${currentState.className}`, currentState.label),
-          );
-          copy.append(
-            heading,
-            element("p", "", alert.message_preview || "监控命中"),
-            element("small", "", `${alert.peer_title || "会话"} · ${alert.notification_channel_name || "站内通知"} · ${formatDate(alert.created_at)}${alert.matched_keyword ? ` · 命中 ${alert.matched_keyword}` : ""}`),
-            element("small", "", `负责人：${alert.assigned_to || "未分派"}${alert.resolved_by ? ` · 解决人：${alert.resolved_by} · ${formatDate(alert.resolved_at)}` : alert.acknowledged_by ? ` · 确认人：${alert.acknowledged_by}` : ""}`),
-          element("small", "", alert.delivery_state === "delivered"
-            ? `投递成功 · ${formatDate(alert.delivery_at)}`
-            : alert.delivery_state === "queued"
-              ? `等待投递 · 第 ${Number(alert.delivery_attempts) || 0} 次尝试${
-                alert.delivery_next_attempt_at
-                  ? ` · 下次 ${formatDate(alert.delivery_next_attempt_at)}`
-                  : ""
-              }`
-              : alert.delivery_state === "failed"
-                ? `投递失败${alert.delivery_error ? ` · ${alert.delivery_error}` : ""}`
-                : "无投递记录"),
-          );
-          card.append(icon, copy);
-          const processButton = element("button", "button button-secondary button-compact", "处理告警");
-          processButton.type = "button";
-          processButton.addEventListener("click", () => {
-            actionForm.reset();
-            actionForm.elements.alert_id.value = String(alert.id);
-            actionSelect.value = currentState.action;
-            actionForm.elements.severity.value = alert.severity || "medium";
-            actionForm.elements.assignee.value = alert.assigned_to || "";
-            actionSummary.textContent = `${alert.rule_name || "监控规则"} · ${alert.message_preview || "监控命中"}`;
-            showNotice(actionNotice);
-            syncActionFields();
-            dialog.showModal();
+        const visibleItems = items.slice();
+        const target = Number.isSafeInteger(requestedAlertID) && requestedAlertID > 0
+          ? requestedAlertID
+          : 0;
+        if (target && !visibleItems.some((alert) => Number(alert.id) === target)) {
+          try {
+            visibleItems.unshift(await api(
+              `/api/v1/monitor/alerts/${encodeURIComponent(target)}`,
+            ));
+          } catch (requestError) {
+            if (requestError?.code !== "alert_not_found") {
+              throw requestError;
+            }
+            showNotice(error, "告警不存在或已不可用。", true);
+          }
+        }
+        list.replaceChildren(...visibleItems.map(renderAlertCard));
+        list.toggleAttribute("hidden", visibleItems.length === 0);
+        empty?.toggleAttribute("hidden", visibleItems.length > 0);
+        setText("[data-alert-visible-count]", visibleItems.length);
+        limitNotice?.toggleAttribute("hidden", items.length < 100);
+        const targetCard = target
+          ? list.querySelector(`[data-alert-id="${target}"]`)
+          : null;
+        if (targetCard) {
+          targetCard.classList.add("is-targeted");
+          targetCard.setAttribute("aria-current", "true");
+          window.requestAnimationFrame(() => {
+            targetCard.scrollIntoView({block: "center", behavior: "smooth"});
+            targetCard.querySelector("button")?.focus({preventScroll: true});
           });
-          const historyButton = element("button", "button button-secondary button-compact", "历史");
-          historyButton.type = "button";
-          historyButton.addEventListener("click", () => openHistory(alert));
-          const actions = element("span", "business-actions");
-          actions.append(processButton, historyButton);
-          card.append(actions);
-          return card;
-        }));
-        list.toggleAttribute("hidden", items.length === 0);
-        empty?.toggleAttribute("hidden", items.length > 0);
-        setText("[data-alert-total]", items.length);
+        }
       } catch (requestError) {
         showNotice(error, requestError.message, true);
       }
@@ -3897,7 +3957,7 @@
         return `/monitor?batch=${encodeURIComponent(reference.batch_id)}`;
       }
       if (reference.kind === "alert" && Number(reference.alert_id) > 0) {
-        return "/monitor/alerts";
+        return `/monitor/alerts?state=all&alert=${encodeURIComponent(reference.alert_id)}`;
       }
       return "";
     };
@@ -3977,7 +4037,9 @@
       }
       if (chain.delivery?.id) {
         const delivery = element("a", "text-button", "查看通知投递");
-        delivery.href = "/monitor/alerts";
+        delivery.href = Number(chain.alert?.id) > 0
+          ? `/monitor/alerts?alert=${encodeURIComponent(chain.alert.id)}`
+          : "/monitor/alerts";
         links.append(delivery);
       }
       return links.childElementCount ? links : null;

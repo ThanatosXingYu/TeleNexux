@@ -2957,6 +2957,11 @@ a {
   border-radius: 6px;
 }
 
+.business-list-item.is-targeted {
+  border-color: var(--primary-6);
+  box-shadow: inset 3px 0 0 var(--primary-6);
+}
+
 .business-list-copy p {
   margin: 3px 0;
   color: var(--text);

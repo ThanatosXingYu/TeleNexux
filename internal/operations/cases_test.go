@@ -463,6 +463,7 @@ DELETE FROM notification_deliveries WHERE alert_id = ?`, batch.Alerts[0].ID); er
 	}
 	chain := detail.SourceChains[0]
 	if chain.Kind != CaseReferenceAlert ||
+		chain.AlertID != batch.Alerts[0].ID ||
 		chain.Rule.ID != rule.ID ||
 		chain.Rule.Version != batch.Alerts[0].RuleVersion ||
 		chain.Rule.Name != rule.Name ||
