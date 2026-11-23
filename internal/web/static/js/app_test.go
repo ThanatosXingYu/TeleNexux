@@ -346,6 +346,34 @@ func TestAccountHealthMatrixStylesStayResponsive(t *testing.T) {
 	}
 }
 
+func TestAuditTimelineActionsStayCompact(t *testing.T) {
+	content, err := os.ReadFile("../css/app.css")
+	if err != nil {
+		t.Fatalf("read app.css: %v", err)
+	}
+	styles := string(content)
+	start := strings.Index(styles, ".audit-timeline-actions {")
+	if start < 0 {
+		t.Fatal("app.css does not define audit timeline actions")
+	}
+	end := strings.Index(styles[start+1:], ".audit-detail-grid {")
+	if end < 0 {
+		t.Fatal("app.css does not delimit audit timeline action styles")
+	}
+	rules := styles[start : start+1+end]
+	for _, expected := range []string{
+		"flex-wrap: wrap;",
+		"align-items: center;",
+		".audit-timeline-actions .text-button {",
+		"display: inline-flex;",
+		"margin: 0;",
+	} {
+		if !strings.Contains(rules, expected) {
+			t.Errorf("audit timeline actions missing compact style %q", expected)
+		}
+	}
+}
+
 func TestReferencedIconsExist(t *testing.T) {
 	css, err := os.ReadFile("../css/app.css")
 	if err != nil {

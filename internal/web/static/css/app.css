@@ -2363,8 +2363,23 @@ a {
 .audit-timeline-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 12px;
   margin-top: 8px;
+}
+
+.audit-timeline-actions .text-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  margin: 0;
+  padding: 0 2px;
+}
+
+.audit-timeline-actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
 }
 
 .audit-detail-grid {
