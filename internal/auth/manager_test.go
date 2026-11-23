@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -173,7 +174,7 @@ func TestManagerCreatesScopedSession(t *testing.T) {
 	}
 }
 
-func TestManagerRejectsWeakSetup(t *testing.T) {
+func TestManagerAllowsLocalTestPasswords(t *testing.T) {
 	manager, err := NewTestManager("admin", "strong-password-123")
 	if err != nil {
 		t.Fatalf("NewTestManager() error = %v", err)
@@ -182,11 +183,11 @@ func TestManagerRejectsWeakSetup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager() error = %v", err)
 	}
-	if err := fresh.Setup("admin", "1234567"); err == nil {
-		t.Fatal("Setup() accepted a password shorter than 8 characters")
+	if err := fresh.Setup("admin", "tiny7"); err != nil {
+		t.Fatalf("Setup() rejected a short local test password: %v", err)
 	}
-	if err := fresh.Setup("admin", "12345678"); err != nil {
-		t.Fatalf("Setup() rejected an 8-character password: %v", err)
+	if err := fresh.Setup("other", "12345678"); !errors.Is(err, ErrAlreadyConfigured) {
+		t.Fatalf("Setup() second call error = %v, want ErrAlreadyConfigured", err)
 	}
 	userManager, err := NewManager(filepath.Join(t.TempDir(), "users.json"))
 	if err != nil {
@@ -195,22 +196,53 @@ func TestManagerRejectsWeakSetup(t *testing.T) {
 	if err := userManager.Setup("owner", "owner-pass"); err != nil {
 		t.Fatalf("Setup(owner) error = %v", err)
 	}
-	if _, err := userManager.CreateUser("operator", "1234567", RoleOperator); err == nil {
-		t.Fatal("CreateUser() accepted a password shorter than 8 characters")
+	if _, err := userManager.CreateUser("operator", "tiny7", RoleOperator); err != nil {
+		t.Fatalf("CreateUser() rejected a short local test password: %v", err)
 	}
-	if _, err := userManager.CreateUser("operator", "12345678", RoleOperator); err != nil {
-		t.Fatalf("CreateUser() rejected an 8-character password: %v", err)
+	if _, err := userManager.CreateUser("empty-password", "", RoleOperator); err == nil {
+		t.Fatal("CreateUser() accepted an empty password")
 	}
-	shortPassword := "1234567"
-	if _, err := userManager.UpdateUser("operator", UserUpdate{Password: &shortPassword}); err == nil {
-		t.Fatal("UpdateUser() accepted a password shorter than 8 characters")
+	shortPassword := "tiny7"
+	if _, err := userManager.UpdateUser("operator", UserUpdate{Password: &shortPassword}); err != nil {
+		t.Fatalf("UpdateUser() rejected a short local test password: %v", err)
 	}
-	validPassword := "87654321"
-	if _, err := userManager.UpdateUser("operator", UserUpdate{Password: &validPassword}); err != nil {
-		t.Fatalf("UpdateUser() rejected an 8-character password: %v", err)
+	tooLong := strings.Repeat("x", maximumPasswordLength+1)
+	if _, err := userManager.UpdateUser("operator", UserUpdate{Password: &tooLong}); err == nil {
+		t.Fatal("UpdateUser() accepted a password above the request limit")
 	}
 	if !manager.Configured() {
 		t.Fatal("test manager should be configured")
+	}
+}
+
+func TestManagerResetPasswordRevokesExistingSessions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	manager, err := NewManager(path)
+	if err != nil {
+		t.Fatalf("NewManager() error = %v", err)
+	}
+	if err := manager.Setup("admin", "old-password"); err != nil {
+		t.Fatalf("Setup() error = %v", err)
+	}
+	token, _, err := manager.CreateSession()
+	if err != nil {
+		t.Fatalf("CreateSession() error = %v", err)
+	}
+	if err := manager.ResetPassword("admin", "tiny7"); err != nil {
+		t.Fatalf("ResetPassword() error = %v", err)
+	}
+	if _, err := manager.SessionFor(token); !errors.Is(err, ErrInvalidSession) {
+		t.Fatalf("SessionFor() after reset error = %v, want ErrInvalidSession", err)
+	}
+	reloaded, err := NewManager(path)
+	if err != nil {
+		t.Fatalf("reload manager error = %v", err)
+	}
+	if _, err := reloaded.Authenticate("admin", "tiny7"); err != nil {
+		t.Fatalf("Authenticate() after reset error = %v", err)
+	}
+	if _, err := reloaded.Authenticate("admin", "old-password"); !errors.Is(err, ErrInvalidLogin) {
+		t.Fatalf("old password after reset error = %v, want ErrInvalidLogin", err)
 	}
 }
 

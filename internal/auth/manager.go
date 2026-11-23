@@ -27,7 +27,6 @@ const (
 	CSRFCookie = "telenexus_csrf"
 	CSRFHeader = "X-CSRF-Token"
 
-	minimumPasswordLength = 8
 	maximumPasswordLength = 128
 
 	RoleAdministrator = "administrator"
@@ -223,6 +222,39 @@ func (m *Manager) Setup(username, password string) error {
 func (m *Manager) Login(username, password string) error {
 	_, err := m.Authenticate(username, password)
 	return err
+}
+
+// ResetPassword replaces an existing local password after the caller has
+// verified local administrative intent. Existing sessions for that user are
+// revoked so the old password cannot remain authenticated.
+func (m *Manager) ResetPassword(username, password string) error {
+	username = normalizeUsername(username)
+	if err := validatePassword(password); err != nil {
+		return err
+	}
+	passwordHash, err := bcrypt.GenerateFromPassword(
+		[]byte(password),
+		bcrypt.DefaultCost,
+	)
+	if err != nil {
+		return fmt.Errorf("hash user password: %w", err)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current, exists := m.users[username]
+	if !exists {
+		return ErrUserNotFound
+	}
+	current.PasswordHash = string(passwordHash)
+	next := cloneUsers(m.users)
+	next[username] = current
+	if err := m.persistLocked(next); err != nil {
+		return err
+	}
+	m.users = next
+	m.deleteSessionsForLocked(username)
+	return nil
 }
 
 // Authenticate verifies a local user and returns the actor and role for its session.
@@ -656,12 +688,11 @@ func normalizeUsername(value string) string {
 }
 
 func validatePassword(password string) error {
-	if len(password) < minimumPasswordLength || len(password) > maximumPasswordLength {
-		return fmt.Errorf(
-			"密码需为 %d 到 %d 个字符",
-			minimumPasswordLength,
-			maximumPasswordLength,
-		)
+	if password == "" {
+		return errors.New("密码不能为空")
+	}
+	if len(password) > maximumPasswordLength {
+		return fmt.Errorf("密码最多 %d 个字符", maximumPasswordLength)
 	}
 	return nil
 }
