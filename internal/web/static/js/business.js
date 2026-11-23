@@ -2589,13 +2589,96 @@
     const pagination = document.querySelector("[data-messages-pagination]");
     const error = document.querySelector("[data-messages-index-error]");
     const accountSelect = document.querySelector("[data-message-account]");
+    const viewOwner = document.querySelector("[data-message-view-owner]")?.dataset.messageViewOwner || "local";
+    const viewSelect = document.querySelector("[data-message-view-select]");
+    const viewName = document.querySelector("[data-message-view-name]");
+    const viewSave = document.querySelector("[data-message-view-save]");
+    const viewDelete = document.querySelector("[data-message-view-delete]");
     const indexState = document.querySelector("[data-search-index-state]");
     const indexError = document.querySelector("[data-search-index-error]");
     const rebuildButton = document.querySelector("[data-search-index-rebuild]");
+    const storageKey = `telenexus.messages.views.v1:${viewOwner}`;
+    const sessionKey = `telenexus.messages.last-filter.v1:${viewOwner}`;
     let offset = 0;
     let total = 0;
     let accounts = [];
+    let savedViews = [];
     const limit = 50;
+
+    const loadSavedViews = () => {
+      try {
+        const parsed = JSON.parse(window.localStorage.getItem(storageKey) || "[]");
+        savedViews = Array.isArray(parsed)
+          ? parsed
+            .filter((view) => view && typeof view.name === "string" && view.filter)
+            .slice(0, 12)
+          : [];
+      } catch {
+        savedViews = [];
+      }
+      viewSelect?.replaceChildren(
+        element("option", "", "选择视图"),
+        ...savedViews.map((view, index) => {
+          const option = element("option", "", view.name);
+          option.value = String(index);
+          return option;
+        }),
+      );
+      if (viewSelect) {
+        viewSelect.value = "";
+      }
+      if (viewDelete) {
+        viewDelete.disabled = true;
+      }
+    };
+
+    const persistSavedViews = () => {
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(savedViews.slice(0, 12)));
+      } catch {
+        showToast("浏览器无法保存筛选视图");
+      }
+    };
+
+    const filterState = () => {
+      const data = new FormData(form);
+      return {
+        q: String(data.get("q") || "").trim().slice(0, 100),
+        account_id: String(data.get("account_id") || ""),
+        peer_type: String(data.get("peer_type") || ""),
+        from: String(data.get("from") || ""),
+        to: String(data.get("to") || ""),
+      };
+    };
+
+    const applyFilterState = (filter) => {
+      if (!filter || typeof filter !== "object") {
+        return;
+      }
+      for (const key of ["q", "account_id", "peer_type", "from", "to"]) {
+        const field = form.elements.namedItem(key);
+        if (field) {
+          field.value = String(filter[key] || "");
+        }
+      }
+    };
+
+    const rememberSessionFilter = () => {
+      try {
+        window.sessionStorage.setItem(sessionKey, JSON.stringify(filterState()));
+      } catch {
+        // Session storage may be disabled by the browser.
+      }
+    };
+
+    const restoreSessionFilter = () => {
+      try {
+        const parsed = JSON.parse(window.sessionStorage.getItem(sessionKey) || "null");
+        applyFilterState(parsed);
+      } catch {
+        window.sessionStorage.removeItem(sessionKey);
+      }
+    };
 
     const renderIndexHealth = (health) => {
       const healthy = health?.status === "healthy" && health?.integrity_ok;
@@ -2636,11 +2719,11 @@
     };
 
     const queryFromForm = () => {
-      const data = new FormData(form);
+      const data = filterState();
       const query = new URLSearchParams({limit: String(limit), offset: String(offset)});
-      const q = String(data.get("q") || "").trim();
-      const accountID = String(data.get("account_id") || "");
-      const peerType = String(data.get("peer_type") || "");
+      const q = data.q;
+      const accountID = data.account_id;
+      const peerType = data.peer_type;
       if (q) {
         query.set("q", q);
       }
@@ -2651,7 +2734,7 @@
         query.set("peer_type", peerType);
       }
       for (const key of ["from", "to"]) {
-        const value = String(data.get(key) || "");
+        const value = data[key];
         if (!value) {
           continue;
         }
@@ -2678,6 +2761,19 @@
           appendCell(row, message.sender || "未知发送者");
           const text = element("span", "business-message-preview", message.text || "空消息");
           appendCell(row, text);
+          const actionCell = document.createElement("td");
+          if (Number(message.account_id) > 0) {
+            const locate = element("a", "text-button", "定位原消息");
+            const target = new URLSearchParams({
+              chat: `${message.peer_type || "user"}:${message.peer_id}`,
+              message: String(message.message_id),
+            });
+            locate.href = `/accounts/${encodeURIComponent(message.account_id)}/web?${target}`;
+            actionCell.append(locate);
+          } else {
+            actionCell.textContent = "—";
+          }
+          row.append(actionCell);
           return row;
         }));
         wrap?.toggleAttribute("hidden", items.length === 0);
@@ -2701,15 +2797,73 @@
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       offset = 0;
+      rememberSessionFilter();
       load();
+    });
+    viewSelect?.addEventListener("change", () => {
+      const index = Number(viewSelect.value);
+      if (!Number.isInteger(index) || !savedViews[index]) {
+        if (viewDelete) {
+          viewDelete.disabled = true;
+        }
+        return;
+      }
+      applyFilterState(savedViews[index].filter);
+      if (viewName) {
+        viewName.value = savedViews[index].name;
+      }
+      if (viewDelete) {
+        viewDelete.disabled = false;
+      }
+      offset = 0;
+      rememberSessionFilter();
+      load();
+    });
+    viewSave?.addEventListener("click", () => {
+      const name = String(viewName?.value || "").trim();
+      if (!name || name.length > 32) {
+        showToast("请输入 1 到 32 个字符的视图名称");
+        viewName?.focus();
+        return;
+      }
+      const filter = filterState();
+      const existing = savedViews.findIndex((view) => view.name === name);
+      const entry = {name, filter};
+      if (existing >= 0) {
+        savedViews[existing] = entry;
+      } else {
+        if (savedViews.length >= 12) {
+          showToast("最多保存 12 个检索视图");
+          return;
+        }
+        savedViews.push(entry);
+      }
+      persistSavedViews();
+      loadSavedViews();
+      showToast(existing >= 0 ? "检索视图已更新" : "检索视图已保存");
+    });
+    viewDelete?.addEventListener("click", () => {
+      const index = Number(viewSelect?.value);
+      if (!Number.isInteger(index) || !savedViews[index]) {
+        return;
+      }
+      if (!window.confirm(`删除检索视图“${savedViews[index].name}”？`)) {
+        return;
+      }
+      savedViews.splice(index, 1);
+      persistSavedViews();
+      loadSavedViews();
+      showToast("检索视图已删除");
     });
     document.querySelector("[data-messages-prev]")?.addEventListener("click", () => {
       offset = Math.max(0, offset - limit);
+      rememberSessionFilter();
       load();
     });
     document.querySelector("[data-messages-next]")?.addEventListener("click", () => {
       if (offset + limit < total) {
         offset += limit;
+        rememberSessionFilter();
         load();
       }
     });
@@ -2731,6 +2885,8 @@
       }
     });
     loadIndexHealth();
+    restoreSessionFilter();
+    loadSavedViews();
     loadAccounts()
       .then((items) => {
         accounts = items;

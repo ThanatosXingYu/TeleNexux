@@ -985,6 +985,23 @@ textarea:focus-visible {
   box-shadow: 0 0 0 2px rgba(54, 133, 250, 0.7);
 }
 
+.tg-message-row.is-located {
+  border-radius: 14px;
+  background: rgba(54, 133, 250, 0.18);
+  box-shadow: 0 0 0 2px rgba(54, 133, 250, 0.78);
+  animation: tg-message-located 1.4s ease-out;
+}
+
+@keyframes tg-message-located {
+  0% {
+    box-shadow: 0 0 0 5px rgba(54, 133, 250, 0.45);
+  }
+
+  100% {
+    box-shadow: 0 0 0 2px rgba(54, 133, 250, 0.78);
+  }
+}
+
 .tg-select-control {
   display: grid;
   align-items: center;

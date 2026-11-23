@@ -1751,6 +1751,33 @@ a {
   min-height: 34px;
 }
 
+.saved-view-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.saved-view-bar .field {
+  margin-bottom: 0;
+}
+
+.saved-view-select-field {
+  min-width: 180px;
+}
+
+.saved-view-name-field {
+  width: min(240px, 100%);
+}
+
+.saved-view-note {
+  margin-left: auto;
+  padding-bottom: 9px;
+  font-size: 12px;
+}
+
 .inline-filter {
   display: inline-flex;
   align-items: center;
@@ -5095,6 +5122,26 @@ a {
 
   .business-filter-form {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .saved-view-bar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .saved-view-select-field,
+  .saved-view-name-field {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .saved-view-bar .button {
+    width: 100%;
+  }
+
+  .saved-view-note {
+    margin-left: 0;
+    padding-bottom: 0;
   }
 
   .business-filter-form .field:first-child {

@@ -163,6 +163,8 @@
     toastTimer: 0,
     messagesRequest: 0,
     chatNavigationRequest: 0,
+    pendingMessageTarget: 0,
+    messagePivotAttempts: 0,
     dateFrame: 0,
     searchFallback: false,
     messageCache: emptyMessageCache(),
@@ -1996,6 +1998,78 @@
     });
   };
 
+  const requestMessagePivot = (messageID) => {
+    if (!Number.isSafeInteger(messageID) || messageID <= 0) {
+      return;
+    }
+    state.pendingMessageTarget = messageID;
+    state.messagePivotAttempts = 0;
+    loadMessages("pivot", false, {
+      pivotMessageID: messageID,
+      restore: false,
+    }).catch((error) => {
+      if (state.pendingMessageTarget === messageID) {
+        abortMessagePivot(`消息定位失败：${error.message}`);
+      }
+    });
+  };
+
+  const abortMessagePivot = (message) => {
+    state.pendingMessageTarget = 0;
+    state.messagePivotAttempts = 0;
+    if (message) {
+      showToast(message);
+    }
+  };
+
+  const highlightPendingMessage = () => {
+    const messageID = state.pendingMessageTarget;
+    if (!messageID || !elements.messageList || !elements.messageScroll) {
+      return false;
+    }
+    const target = elements.messageList.querySelector(
+      `[data-message-id="${CSS.escape(String(messageID))}"]`,
+    );
+    if (!target) {
+      return false;
+    }
+    state.pendingMessageTarget = 0;
+    state.messagePivotAttempts = 0;
+    root.querySelectorAll(".tg-message-row.is-located").forEach((row) => {
+      row.classList.remove("is-located");
+    });
+    target.classList.add("is-located");
+    target.scrollIntoView({block: "center", behavior: "auto"});
+    target.tabIndex = -1;
+    target.focus({preventScroll: true});
+    showToast(`已定位消息 #${messageID}`);
+    return true;
+  };
+
+  const continueMessagePivot = () => {
+    if (highlightPendingMessage()) {
+      return;
+    }
+    const remaining = state.pendingMessageTarget;
+    if (!remaining) {
+      return;
+    }
+    if (state.nextBeforeID <= 0) {
+      abortMessagePivot(`未在当前会话中找到消息 #${remaining}`);
+      return;
+    }
+    if (state.messagePivotAttempts >= 40) {
+      abortMessagePivot("目标消息超出可追溯范围，请缩小检索时间范围");
+      return;
+    }
+    state.messagePivotAttempts += 1;
+    loadMessages("older").catch((error) => {
+      if (state.pendingMessageTarget === remaining) {
+        abortMessagePivot(`消息定位失败：${error.message}`);
+      }
+    });
+  };
+
   async function loadMessages(mode = "latest", notify = false, options = {}) {
     const chat = state.selectedChat;
     if (!chat) {
@@ -2029,7 +2103,9 @@
 
     try {
       const params = new URLSearchParams({limit: "50"});
-      if (!latestPage && state.nextBeforeID > 0) {
+      if (options.pivotMessageID) {
+        params.set("before_id", String(options.pivotMessageID + 1));
+      } else if (!latestPage && state.nextBeforeID > 0) {
         params.set("before_id", String(state.nextBeforeID));
       }
       const payload = await requestJSON(
@@ -2052,9 +2128,11 @@
           previous.sent_at !== message.sent_at
         );
       });
-      const nextMessages = latestPage
-        ? mergeLatestMessageItems(previousMessages, items)
-        : mergeMessageItems(previousMessages, items);
+      const nextMessages = options.pivotMessageID
+        ? mergeMessageItems([], items)
+        : latestPage
+          ? mergeLatestMessageItems(previousMessages, items)
+          : mergeMessageItems(previousMessages, items);
       if (replacePage) {
         const latestRequestedID = items.length > 0
           ? Math.min(...items.map((message) => Number(message.id)))
@@ -2085,15 +2163,21 @@
         elements.messageScroll.scrollTop = previousTop;
       }
       scheduleStickyDate();
-      if (notify && !changed && !messagesChanged) {
+      if (state.pendingMessageTarget) {
+        window.requestAnimationFrame(() => {
+          continueMessagePivot();
+        });
+      } else if (notify && !changed && !messagesChanged) {
         showToast("当前会话没有新消息");
       }
     } catch (error) {
       if (requestID === state.messagesRequest) {
         if (isUnavailableAccountError(error)) {
           markAccountUnavailable(error.message);
+          abortMessagePivot();
           return;
         }
+        abortMessagePivot(`消息定位失败：${error.message}`);
         showNotice(elements.messagesError, error.message);
         showToast(error.message);
       }
@@ -2176,6 +2260,42 @@
     } else if (!restored) {
       showNotice(elements.messagesError, "正在确认真实授权状态，暂不发起 Telegram 请求。");
     }
+  };
+
+  const openTargetChatFromURL = async () => {
+    const params = new URLSearchParams(window.location.search);
+    const targetChat = params.get("chat") || "";
+    const targetMessage = params.get("message") || "";
+    if (!targetChat) {
+      return false;
+    }
+    const [targetType, rawPeerID] = targetChat.split(":", 2);
+    const targetPeerID = Number(rawPeerID);
+    const messageID = Number(targetMessage);
+    if (
+      !["user", "chat", "channel"].includes(targetType) ||
+      !Number.isSafeInteger(targetPeerID) ||
+      targetPeerID <= 0
+    ) {
+      showToast("消息定位参数无效，已显示最近会话");
+      return false;
+    }
+    const chat = state.chats.find((item) =>
+      item.type === targetType && Number(item.peer_id) === targetPeerID
+    );
+    if (!chat) {
+      showToast("目标会话不在最近会话列表中，已显示最近会话");
+      return false;
+    }
+    state.pendingMessageTarget = Number.isSafeInteger(messageID) && messageID > 0
+      ? messageID
+      : 0;
+    state.messagePivotAttempts = 0;
+    await openChat(chat);
+    if (state.pendingMessageTarget && !highlightPendingMessage()) {
+      requestMessagePivot(state.pendingMessageTarget);
+    }
+    return true;
   };
 
   const loadChats = async (notify = false) => {
@@ -2798,6 +2918,9 @@
       }
       return loadChats().then(() => true);
     })
+    .then((loaded) => (
+      loaded ? openTargetChatFromURL() : false
+    ))
     .catch((error) => {
       showToast(error.message);
     });

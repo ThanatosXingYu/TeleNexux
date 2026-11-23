@@ -112,6 +112,9 @@ func TestBusinessPagesExposeRealDataControls(t *testing.T) {
 		"/messages": {
 			"data-message-filter",
 			"data-messages-body",
+			"data-message-view-select",
+			"data-message-view-save",
+			"data-message-view-delete",
 			"data-search-index-state",
 			"data-search-index-rebuild",
 		},

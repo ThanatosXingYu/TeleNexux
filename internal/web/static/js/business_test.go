@@ -94,6 +94,11 @@ func TestBusinessScriptUsesAuthenticatedAPIs(t *testing.T) {
 		`previous_state`,
 		`next_state`,
 		`/api/v1/messages?`,
+		`telenexus.messages.views.v1`,
+		`telenexus.messages.last-filter.v1`,
+		`data-message-view-save`,
+		`data-message-view-delete`,
+		`定位原消息`,
 		`/api/v1/search/health`,
 		`/api/v1/search/rebuild`,
 		`data-search-index-state`,
@@ -129,7 +134,6 @@ func TestBusinessScriptUsesAuthenticatedAPIs(t *testing.T) {
 		"insertAdjacentHTML",
 		"eval(",
 		"document.write(",
-		"localStorage",
 	} {
 		if strings.Contains(script, forbidden) {
 			t.Errorf("business.js must not use %q", forbidden)

@@ -33,6 +33,21 @@
       检索
     </button>
   </form>
+  <div class="saved-view-bar" data-message-view-owner="{{.Account.Name}}" aria-label="保存的检索视图">
+    <label class="field saved-view-select-field">
+      <span>保存的视图</span>
+      <select data-message-view-select>
+        <option value="">选择视图</option>
+      </select>
+    </label>
+    <label class="field saved-view-name-field">
+      <span>视图名称</span>
+      <input type="text" maxlength="32" data-message-view-name placeholder="例如：本周私聊">
+    </label>
+    <button class="button button-secondary" type="button" data-message-view-save>保存当前条件</button>
+    <button class="button button-secondary" type="button" data-message-view-delete disabled>删除视图</button>
+    <span class="muted saved-view-note">仅保存筛选条件到当前浏览器，不保存消息正文。</span>
+  </div>
 </section>
 
 <section class="card" aria-label="搜索索引状态">
@@ -70,7 +85,7 @@
   </div>
   <div class="business-table-wrap" data-messages-wrap hidden>
     <table class="business-table">
-      <thead><tr><th>时间</th><th>账号</th><th>会话</th><th>发送者</th><th>消息内容</th></tr></thead>
+      <thead><tr><th>时间</th><th>账号</th><th>会话</th><th>发送者</th><th>消息内容</th><th>操作</th></tr></thead>
       <tbody data-messages-body></tbody>
     </table>
   </div>
