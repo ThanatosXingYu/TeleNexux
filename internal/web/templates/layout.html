@@ -65,7 +65,8 @@
             <button class="tool-button" type="button" data-open-search aria-label="搜索菜单">
               <span class="icon icon-search" aria-hidden="true"></span>
             </button>
-            <button class="tool-button tool-with-dot" type="button" data-open-notifications aria-label="通知">
+            <button class="tool-button tool-with-dot" type="button" data-open-notifications
+              aria-label="通知" aria-controls="notification-panel" aria-expanded="false">
               <span class="icon icon-bell" aria-hidden="true"></span>
               <span class="notification-dot" aria-hidden="true"></span>
             </button>
@@ -153,10 +154,23 @@
             <span class="icon icon-x" aria-hidden="true"></span>
           </button>
         </div>
-        <div class="empty-state compact">
+        <div class="empty-state compact" data-notification-empty>
           <span class="empty-icon"><span class="icon icon-bell" aria-hidden="true"></span></span>
-          <h3>暂无新通知</h3>
-          <p>监控规则触发后，相关告警会显示在这里。</p>
+          <h3 data-notification-empty-title>正在读取通知</h3>
+          <p data-notification-empty-copy>正在检查待处理告警与通知投递状态。</p>
+        </div>
+        <div class="notification-center-summary" data-notification-summary hidden>
+          <span>待处理 <strong data-notification-pending>0</strong></span>
+          <span>处理中 <strong data-notification-acknowledged>0</strong></span>
+          <span>排队 <strong data-notification-queued>0</strong></span>
+          <span>失败 <strong data-notification-failed>0</strong></span>
+        </div>
+        <p class="form-notice form-notice-error" data-notification-error hidden></p>
+        <div class="business-notification-list" data-notification-list></div>
+        <p class="notification-center-note" data-notification-note hidden></p>
+        <div class="notification-center-actions">
+          <a class="text-link" href="/monitor/alerts?state=pending">查看待处理告警</a>
+          <a class="text-link" href="/monitor/alerts?state=pending&amp;delivery=failed">查看投递失败</a>
         </div>
       </section>
     </div>

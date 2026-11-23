@@ -317,6 +317,14 @@ a {
   background: #ff4d4f;
 }
 
+.tool-with-dot.has-unread-notifications .notification-dot {
+  display: block;
+}
+
+.tool-with-dot:not(.has-unread-notifications) .notification-dot {
+  display: none;
+}
+
 .user-menu {
   position: relative;
   height: 100%;
@@ -1949,6 +1957,101 @@ a {
   display: grid;
   gap: 8px;
   margin-top: 8px;
+}
+
+.notification-center-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.notification-center-summary span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.notification-center-summary strong {
+  color: var(--text);
+  font-size: 15px;
+}
+
+.notification-center-item {
+  display: grid;
+  gap: 8px;
+  padding: 11px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.notification-center-item-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.notification-center-item-heading strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.notification-center-item-copy {
+  display: grid;
+  gap: 3px;
+}
+
+.notification-center-item-copy p,
+.notification-center-item-copy small {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.notification-center-item-copy p {
+  font-size: 12px;
+}
+
+.notification-center-item-copy small {
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.notification-center-item-copy .notification-delivery-error {
+  color: #cf1322;
+}
+
+.notification-center-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.notification-center-note {
+  margin: 12px 0 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.notification-center-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
 }
 
 .business-compact-row {

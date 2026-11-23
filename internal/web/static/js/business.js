@@ -274,17 +274,177 @@
     return row;
   };
 
-  const renderNotificationPanel = (alerts) => {
+  const initGlobalNotifications = () => {
     const panel = document.querySelector("#notification-panel");
-    const body = panel?.querySelector(".empty-state");
-    if (!body || !Array.isArray(alerts) || alerts.length === 0) {
+    const trigger = document.querySelector("[data-open-notifications]");
+    const list = document.querySelector("[data-notification-list]");
+    if (!panel || !trigger || !list) {
       return;
     }
-    body.className = "business-notification-list";
-    body.replaceChildren();
-    alerts.slice(0, 5).forEach((alert) => body.append(renderCompactAlert(alert)));
-    const dot = document.querySelector('[data-open-notifications] .notification-dot');
-    dot?.removeAttribute("hidden");
+    const empty = document.querySelector("[data-notification-empty]");
+    const emptyTitle = document.querySelector("[data-notification-empty-title]");
+    const emptyCopy = document.querySelector("[data-notification-empty-copy]");
+    const summary = document.querySelector("[data-notification-summary]");
+    const note = document.querySelector("[data-notification-note]");
+    const error = document.querySelector("[data-notification-error]");
+    let loading = false;
+    let permissions = null;
+
+    const loadPermissions = async () => {
+      if (permissions) {
+        return permissions;
+      }
+      try {
+        const session = await api("/api/v1/auth/session");
+        permissions = new Set(
+          Array.isArray(session?.permissions)
+            ? session.permissions.filter((item) => typeof item === "string")
+            : [],
+        );
+      } catch {
+        permissions = new Set();
+      }
+      return permissions;
+    };
+
+    const deliveryLabel = (item) => {
+      if (item.state === "failed") {
+        return `最终失败${item.attempt_count ? ` · 已尝试 ${item.attempt_count} 次` : ""}`;
+      }
+      if (item.state === "queued") {
+        return `等待投递${item.attempt_count ? ` · 已尝试 ${item.attempt_count} 次` : ""}${
+          item.next_attempt_at ? ` · 下次 ${formatDate(item.next_attempt_at)}` : ""
+        }`;
+      }
+      return "站内可查看";
+    };
+
+    const renderItem = (item, canRetry) => {
+      const card = element("article", "notification-center-item");
+      const heading = element("div", "notification-center-item-heading");
+      heading.append(
+        element("strong", "", item.rule_name || "监控告警"),
+        element(
+          "span",
+          `badge ${item.severity === "critical" || item.severity === "high" ? "badge-red" : "badge-blue"}`,
+          item.severity === "critical" ? "严重" : item.severity === "high" ? "高" : item.severity === "low" ? "低" : "中",
+        ),
+      );
+      const details = element("div", "notification-center-item-copy");
+      details.append(
+        element("p", "", item.peer_title || "监控会话"),
+        element("small", "", `${item.channel_name || "通知渠道"} · ${deliveryLabel(item)}`),
+        element("small", "", `告警时间 ${formatDate(item.alert_created_at)}`),
+      );
+      if (item.error_text) {
+        details.append(element("small", "notification-delivery-error", item.error_text));
+      }
+      const actions = element("div", "notification-center-item-actions");
+      const alertLink = element("a", "text-link", "查看告警");
+      alertLink.href = `/monitor/alerts?state=${encodeURIComponent(item.alert_state || "pending")}`;
+      actions.append(alertLink);
+      if (item.batch_id) {
+        const batchLink = element("a", "text-link", "批次详情");
+        batchLink.href = `/monitor?batch=${encodeURIComponent(item.batch_id)}`;
+        actions.append(batchLink);
+      }
+      if (item.retryable && canRetry) {
+        const retry = element("button", "button button-secondary button-compact", "重新排队");
+        retry.type = "button";
+        retry.addEventListener("click", async () => {
+          retry.disabled = true;
+          showNotice(error);
+          try {
+            await api(`/api/v1/monitor/notifications/${encodeURIComponent(item.id)}/retry`, {
+              method: "POST",
+              body: "{}",
+            });
+            showToast("通知投递已重新排队");
+            await load();
+          } catch (requestError) {
+            showNotice(error, requestError.message, true);
+          } finally {
+            retry.disabled = false;
+          }
+        });
+        actions.append(retry);
+      }
+      card.append(heading, details, actions);
+      return card;
+    };
+
+    const render = (center, canRetry) => {
+      const data = center?.summary || {};
+      setText("[data-notification-pending]", Number(data.pending_alerts) || 0);
+      setText("[data-notification-acknowledged]", Number(data.acknowledged_alerts) || 0);
+      setText("[data-notification-queued]", Number(data.queued_deliveries) || 0);
+      setText("[data-notification-failed]", Number(data.failed_deliveries) || 0);
+      summary?.removeAttribute("hidden");
+      const items = Array.isArray(center?.items) ? center.items : [];
+      list.replaceChildren(...items.slice(0, 8).map((item) => renderItem(item, canRetry)));
+      const count = Number(data.pending_alerts) + Number(data.failed_deliveries);
+      trigger.classList.toggle("has-unread-notifications", count > 0);
+      empty?.toggleAttribute("hidden", items.length > 0);
+      if (emptyTitle && emptyCopy) {
+        if (items.length === 0) {
+          emptyTitle.textContent = "暂无新通知";
+          emptyCopy.textContent = "当前没有待处理告警或异常通知投递。";
+        } else {
+          emptyTitle.textContent = "通知读取异常";
+          emptyCopy.textContent = "请稍后重试。";
+        }
+      }
+      if (note) {
+        const unavailable = String(center?.silence_unavailable_reason || "").trim();
+        note.textContent = center?.silence_modeled
+          ? "静默窗口已生效。"
+          : unavailable ? `静默：${unavailable}。告警仍可在站内查看。` : "";
+        note.hidden = !note.textContent;
+      }
+    };
+
+    const load = async () => {
+      if (loading) {
+        return;
+      }
+      loading = true;
+      showNotice(error);
+      try {
+        const [center, auth] = await Promise.all([
+          api("/api/v1/monitor/notifications"),
+          loadPermissions(),
+        ]);
+        render(center, auth.has("monitor:operate"));
+        trigger.setAttribute("aria-label", "通知");
+      } catch (requestError) {
+        if (requestError.status === 403) {
+          trigger.hidden = true;
+          return;
+        }
+        if (emptyTitle && emptyCopy) {
+          emptyTitle.textContent = "通知读取失败";
+          emptyCopy.textContent = "请稍后重试。";
+        }
+        showNotice(error, requestError.message, true);
+      } finally {
+        loading = false;
+      }
+    };
+
+    trigger.addEventListener("click", () => {
+      trigger.setAttribute("aria-expanded", String(panel.hidden));
+      if (panel.hidden) {
+        load();
+      }
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) {
+        load();
+      }
+    });
+    window.addEventListener("focus", load);
+    load();
+    window.setInterval(load, 30000);
   };
 
   const initDashboard = () => {
@@ -370,7 +530,6 @@
               : [createEmptyCopy("当前没有待处理告警。")]),
           );
         }
-        renderNotificationPanel(alertItems);
       } catch (error) {
         setText("[data-dashboard-summary]", error.message, root);
         setText("[data-dashboard-service]", "数据读取失败", root);
@@ -1022,7 +1181,6 @@
               : [createEmptyCopy("当前没有待处理告警。")]),
           );
         }
-        renderNotificationPanel(alerts);
         if (rulesResult.status === "rejected") {
           showNotice(notice, rulesResult.reason.message, true);
         }
@@ -1593,6 +1751,7 @@
     const empty = document.querySelector("[data-alerts-empty]");
     const error = document.querySelector("[data-alerts-error]");
     const state = document.querySelector("[data-alert-state]");
+    const delivery = document.querySelector("[data-alert-delivery]");
     const dialog = document.querySelector("#alert-action-dialog");
     const actionForm = document.querySelector("[data-alert-action-form]");
     const actionSelect = document.querySelector("[data-alert-action]");
@@ -1604,6 +1763,15 @@
     const historyList = document.querySelector("[data-alert-history-list]");
     const historyError = document.querySelector("[data-alert-history-error]");
     const historyTitle = document.querySelector("[data-alert-history-title]");
+    const queryParams = new URLSearchParams(window.location.search);
+    const requestedState = queryParams.get("state");
+    if (state && ["pending", "acknowledged", "resolved", ""].includes(requestedState)) {
+      state.value = requestedState;
+    }
+    const requestedDelivery = queryParams.get("delivery");
+    if (delivery && ["queued", "failed", "delivered", ""].includes(requestedDelivery)) {
+      delivery.value = requestedDelivery;
+    }
 
     const stateMeta = (value) => ({
       pending: { label: "待处理", className: "badge-red", action: "acknowledge" },
@@ -1695,7 +1863,9 @@
           query.set("state", state.value);
         }
         const payload = await api(`/api/v1/monitor/alerts?${query}`);
-        const items = Array.isArray(payload?.items) ? payload.items : [];
+        const requestedDelivery = delivery?.value || "";
+        const items = (Array.isArray(payload?.items) ? payload.items : [])
+          .filter((alert) => !requestedDelivery || alert.delivery_state === requestedDelivery);
         list.replaceChildren(...items.map((alert) => {
           const card = element("article", "business-list-item");
           const icon = element("span", "business-row-icon business-row-icon-alert");
@@ -1760,6 +1930,8 @@
       }
     };
     actionSelect?.addEventListener("change", syncActionFields);
+    state?.addEventListener("change", load);
+    delivery?.addEventListener("change", load);
     document.querySelectorAll("[data-alert-action-close]").forEach((button) => {
       button.addEventListener("click", () => dialog.close());
     });
@@ -2254,6 +2426,7 @@
   };
 
   initDashboard();
+  initGlobalNotifications();
   initGroups();
   initMonitor();
   initMonitorTasks();

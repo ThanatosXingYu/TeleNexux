@@ -11,6 +11,15 @@
         <option value="">全部</option>
       </select>
     </label>
+    <label class="inline-filter">
+      <span>投递</span>
+      <select data-alert-delivery>
+        <option value="">全部投递</option>
+        <option value="queued">等待投递</option>
+        <option value="failed">投递失败</option>
+        <option value="delivered">投递成功</option>
+      </select>
+    </label>
   </div>
   <button class="button button-secondary" type="button" data-alerts-refresh>
     <span class="icon icon-refresh-cw" aria-hidden="true"></span>
