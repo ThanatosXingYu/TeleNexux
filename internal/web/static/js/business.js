@@ -3600,6 +3600,9 @@
         }
         showNotice(error, requestError.message, true);
         setText("[data-report-generated]", "读取失败");
+        setText("[data-report-total]", "—");
+        setText("[data-report-change]", "当前周期与上一周期均无法读取，请重试。");
+        renderCollectionIntegrity(null, "unavailable");
         const accountList = document.querySelector("[data-report-accounts]");
         accountList?.replaceChildren(createEmptyCopy("账号分布暂时无法读取，请重试。"));
         chart.replaceChildren(createEmptyCopy("报表读取失败，请检查采集状态后重试。"));
@@ -3746,6 +3749,7 @@
       partial: "部分不完整",
       failed: "存在失败",
       gap: "存在缺口",
+      unavailable: "不可用",
     };
     const badge = document.querySelector("[data-report-integrity-state]");
     if (badge) {
@@ -3764,6 +3768,8 @@
         ? "本周期采集完整"
         : state === "empty"
           ? "本周期尚无采集依据"
+          : state === "unavailable"
+            ? "采集完整性暂时无法读取"
           : "本周期存在采集不完整",
     );
     setText(
@@ -3772,8 +3778,20 @@
         ? "当前趋势基于完整采集批次，可用于观察消息量变化。"
         : state === "empty"
           ? "所选时间范围内没有采集批次，当前消息数量不能用于判断采集是否完整。"
+          : state === "unavailable"
+            ? "当前趋势和完整性结论均不可用，请重试后再判断消息量变化。"
           : `当前趋势可能受采集失败或缺口影响。仍有部分数据可查看，但不应直接解释为业务量变化。${state === "gap" ? "请优先检查失败窗口与重试状态。" : "请检查对应批次并完成补采。"}`,
     );
+    if (state === "unavailable") {
+      [
+        "[data-report-batch-count]",
+        "[data-report-completed-batches]",
+        "[data-report-incomplete-batches]",
+        "[data-report-affected-targets]",
+        "[data-report-last-incomplete]",
+      ].forEach((selector) => setText(selector, "—"));
+      return;
+    }
     setText("[data-report-batch-count]", Number(collection?.batch_count) || 0);
     setText("[data-report-completed-batches]", Number(collection?.completed_batches) || 0);
     setText(

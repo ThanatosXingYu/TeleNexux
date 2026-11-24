@@ -388,3 +388,59 @@ func TestGlobalNotificationFailureClearsStaleSummary(t *testing.T) {
 		}
 	}
 }
+
+func TestBusinessReportFailureClearsStaleIntegrity(t *testing.T) {
+	content, err := os.ReadFile("business.js")
+	if err != nil {
+		t.Fatalf("read business.js: %v", err)
+	}
+	script := string(content)
+	start := strings.Index(script, "  const initReports = () => {")
+	end := strings.Index(script[start:], "\n  const collectionStateBadge =")
+	if start < 0 || end <= 0 {
+		t.Fatal("report loading behavior is missing")
+	}
+	loadStart := strings.Index(script[start:start+end], "      } catch (requestError) {")
+	if loadStart < 0 {
+		t.Fatal("report failure handling is missing")
+	}
+	loadStart += start
+	loadEnd := strings.Index(script[loadStart:], "\n      } finally {")
+	if loadEnd <= 0 {
+		t.Fatal("report failure handling is not delimited")
+	}
+	failure := script[loadStart : loadStart+loadEnd]
+	for _, required := range []string{
+		`setText("[data-report-total]", "—");`,
+		`setText("[data-report-change]", "当前周期与上一周期均无法读取，请重试。");`,
+		`renderCollectionIntegrity(null, "unavailable");`,
+		`chart.replaceChildren(createEmptyCopy("报表读取失败，请检查采集状态后重试。"));`,
+		`accountList?.replaceChildren(createEmptyCopy("账号分布暂时无法读取，请重试。"));`,
+	} {
+		if !strings.Contains(failure, required) {
+			t.Errorf("report failure handling missing stale-state reset %q", required)
+		}
+	}
+
+	helperStart := strings.Index(script, "  const renderCollectionIntegrity = (collection, dataState) => {")
+	helperEnd := strings.Index(script[helperStart:], "\n  const initCases =")
+	if helperStart < 0 || helperEnd <= 0 {
+		t.Fatal("report integrity rendering behavior is missing")
+	}
+	helper := script[helperStart : helperStart+helperEnd]
+	for _, required := range []string{
+		`unavailable: "不可用",`,
+		`state === "unavailable"`,
+		`? "采集完整性暂时无法读取"`,
+		`"当前趋势和完整性结论均不可用，请重试后再判断消息量变化。"`,
+		`"[data-report-batch-count]",`,
+		`"[data-report-last-incomplete]",`,
+	} {
+		if !strings.Contains(helper, required) {
+			t.Errorf("report integrity unavailable state missing %q", required)
+		}
+	}
+	if strings.Contains(failure, "本周期采集完整") {
+		t.Error("report failure must not retain a stale complete conclusion")
+	}
+}
