@@ -926,6 +926,85 @@ func TestAuditPageRequiresAuditReadPermission(t *testing.T) {
 	}
 }
 
+func TestManagementPagesRequireTheirReadPermission(t *testing.T) {
+	t.Parallel()
+
+	manager, err := auth.NewTestManager("admin", "tiny7")
+	if err != nil {
+		t.Fatalf("auth.NewTestManager() error = %v", err)
+	}
+	webHandler, err := web.New()
+	if err != nil {
+		t.Fatalf("web.New() error = %v", err)
+	}
+	api := New(
+		&fakeAccountService{},
+		&fakeTelegramAuthService{},
+		nil,
+		nil,
+		manager,
+		webHandler.Handler(),
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		nil,
+		nil,
+		nil,
+	)
+	if _, err := manager.CreateUser("operator", "tiny7", auth.RoleOperator); err != nil {
+		t.Fatalf("CreateUser(operator) error = %v", err)
+	}
+	if _, err := manager.CreateUser("viewer", "tiny7", auth.RoleViewer); err != nil {
+		t.Fatalf("CreateUser(viewer) error = %v", err)
+	}
+	operatorToken, _, err := manager.CreateUserSession("operator", auth.RoleOperator)
+	if err != nil {
+		t.Fatalf("CreateUserSession(operator) error = %v", err)
+	}
+	viewerToken, _, err := manager.CreateUserSession("viewer", auth.RoleViewer)
+	if err != nil {
+		t.Fatalf("CreateUserSession(viewer) error = %v", err)
+	}
+
+	tests := []struct {
+		name       string
+		path       string
+		permission string
+	}{
+		{name: "accounts", path: "/accounts", permission: auth.PermissionAccountRead},
+		{name: "account groups", path: "/accounts/groups", permission: auth.PermissionGroupRead},
+		{name: "monitor", path: "/monitor", permission: auth.PermissionMonitorRead},
+		{name: "messages", path: "/messages", permission: auth.PermissionMessageRead},
+		{name: "reports", path: "/reports", permission: auth.PermissionReportRead},
+		{name: "cases", path: "/cases", permission: auth.PermissionCaseRead},
+		{name: "settings", path: "/system", permission: auth.PermissionSettingsRead},
+		{name: "audit", path: "/system/audit", permission: auth.PermissionAuditRead},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			for _, role := range []string{auth.RoleOperator, auth.RoleViewer} {
+				t.Run(role, func(t *testing.T) {
+					token := operatorToken
+					if role == auth.RoleViewer {
+						token = viewerToken
+					}
+					request := httptest.NewRequest(http.MethodGet, test.path, nil)
+					request.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+					recorder := httptest.NewRecorder()
+					api.Handler().ServeHTTP(recorder, request)
+
+					wantDenied := !auth.CanAccess(role, test.permission)
+					if wantDenied && recorder.Code != http.StatusForbidden {
+						t.Fatalf("%s for %s status = %d, want 403", test.path, role, recorder.Code)
+					}
+					if !wantDenied && recorder.Code != http.StatusOK {
+						t.Fatalf("%s for %s status = %d, want 200; body: %s",
+							test.path, role, recorder.Code, recorder.Body.String())
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestManagementMutationsRequireCSRF(t *testing.T) {
 	manager, err := auth.NewTestManager("admin", "strong-password-123")
 	if err != nil {

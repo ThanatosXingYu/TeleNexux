@@ -499,11 +499,12 @@ func (a *API) Handler() http.Handler {
 		a.requireAPIPermission(auth.PermissionCaseWrite, a.recordCorrelationDisposition))
 	mux.HandleFunc("GET /api/v1/evidence/manifest",
 		a.requireAPIPermission(auth.PermissionReportRead, a.evidenceManifest))
-	mux.Handle("GET /system/audit",
-		a.requirePagePermission(auth.PermissionAuditRead, a.web))
-	mux.Handle("GET /cases",
-		a.requirePagePermission(auth.PermissionCaseRead, a.web))
-	mux.Handle("GET /", a.requirePage(a.web))
+	for _, page := range managementPagePermissions() {
+		mux.Handle(
+			"GET "+page.pattern,
+			a.requirePagePermission(page.permission, a.web),
+		)
+	}
 
 	mux.HandleFunc("GET /api/v1/accounts",
 		a.requireAPIPermission(auth.PermissionAccountRead, a.listAccounts))
@@ -2308,6 +2309,31 @@ func (a *API) requirePagePermission(permission string, next http.Handler) http.H
 		principal := auth.Principal{Actor: session.Actor, Role: session.Role}
 		next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), principal)))
 	})
+}
+
+type managementPagePermission struct {
+	pattern    string
+	permission string
+}
+
+func managementPagePermissions() []managementPagePermission {
+	return []managementPagePermission{
+		{pattern: "/", permission: auth.PermissionSession},
+		{pattern: "/accounts", permission: auth.PermissionAccountRead},
+		{pattern: "/accounts/{id}", permission: auth.PermissionAccountRead},
+		{pattern: "/accounts/{id}/web", permission: auth.PermissionChatRead},
+		{pattern: "/accounts/groups", permission: auth.PermissionGroupRead},
+		{pattern: "/monitor", permission: auth.PermissionMonitorRead},
+		{pattern: "/monitor/tasks", permission: auth.PermissionMonitorRead},
+		{pattern: "/monitor/alerts", permission: auth.PermissionMonitorRead},
+		{pattern: "/messages", permission: auth.PermissionMessageRead},
+		{pattern: "/correlations", permission: auth.PermissionMessageRead},
+		{pattern: "/reports", permission: auth.PermissionReportRead},
+		{pattern: "/cases", permission: auth.PermissionCaseRead},
+		{pattern: "/system", permission: auth.PermissionSettingsRead},
+		{pattern: "/system/health", permission: auth.PermissionHealthRead},
+		{pattern: "/system/audit", permission: auth.PermissionAuditRead},
+	}
 }
 
 func (a *API) authorizedSession(
