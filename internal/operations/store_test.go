@@ -244,6 +244,70 @@ func TestBuildReportComparesPeriodsAndMarksIncompleteCollection(t *testing.T) {
 	}
 }
 
+func TestBuildReportSeparatesFailedBatchesFromActiveFailureWindows(t *testing.T) {
+	ctx := context.Background()
+	service := newTestService(t)
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+
+	closedTarget := IngestBatchInput{
+		BatchID:          "report-failure-window",
+		Source:           "test",
+		AccountID:        7,
+		PeerType:         "chat",
+		PeerID:           42,
+		PeerTitle:        "Operations",
+		CheckpointBefore: 100,
+	}
+	if _, err := service.RecordCollectionFailure(
+		ctx,
+		closedTarget,
+		errors.New("temporary collection failure"),
+	); err != nil {
+		t.Fatalf("RecordCollectionFailure(closed target) error = %v", err)
+	}
+	if _, err := service.IngestBatch(ctx, IngestBatchInput{
+		BatchID:          "report-recovered-target",
+		Source:           "test",
+		AccountID:        7,
+		PeerType:         "chat",
+		PeerID:           42,
+		PeerTitle:        "Operations",
+		CheckpointBefore: 100,
+		CheckpointAfter:  101,
+		Complete:         true,
+	}); err != nil {
+		t.Fatalf("IngestBatch(recovered target) error = %v", err)
+	}
+	if _, err := service.RecordCollectionFailure(ctx, IngestBatchInput{
+		BatchID:          "report-active-window",
+		Source:           "test",
+		AccountID:        8,
+		PeerType:         "channel",
+		PeerID:           99,
+		PeerTitle:        "Alerts",
+		CheckpointBefore: 50,
+	}, errors.New("ongoing collection failure")); err != nil {
+		t.Fatalf("RecordCollectionFailure(active window) error = %v", err)
+	}
+
+	report, err := service.BuildReport(ctx, 7)
+	if err != nil {
+		t.Fatalf("BuildReport() error = %v", err)
+	}
+	collection := report.Collection
+	if collection.State != "failed" ||
+		collection.BatchCount != 3 ||
+		collection.CompletedBatches != 1 ||
+		collection.PartialBatches != 0 ||
+		collection.FailedBatches != 1 ||
+		collection.FailureWindows != 1 ||
+		collection.AffectedTargets != 2 ||
+		!collection.HasCollectionGap {
+		t.Fatalf("collection summary = %+v", collection)
+	}
+}
+
 func TestMessageSearchUsesFullTextIndexAndKeepsShortQueryFallback(t *testing.T) {
 	ctx := context.Background()
 	service := newTestService(t)

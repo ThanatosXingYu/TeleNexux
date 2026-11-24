@@ -4010,7 +4010,9 @@
       [
         "[data-report-batch-count]",
         "[data-report-completed-batches]",
-        "[data-report-incomplete-batches]",
+        "[data-report-partial-batches]",
+        "[data-report-failed-batches]",
+        "[data-report-failure-windows]",
         "[data-report-affected-targets]",
         "[data-report-last-incomplete]",
       ].forEach((selector) => setText(selector, "—"));
@@ -4018,10 +4020,9 @@
     }
     setText("[data-report-batch-count]", Number(collection?.batch_count) || 0);
     setText("[data-report-completed-batches]", Number(collection?.completed_batches) || 0);
-    setText(
-      "[data-report-incomplete-batches]",
-      `${Number(collection?.partial_batches) || 0} / ${Number(collection?.failed_batches) || 0}`,
-    );
+    setText("[data-report-partial-batches]", Number(collection?.partial_batches) || 0);
+    setText("[data-report-failed-batches]", Number(collection?.failed_batches) || 0);
+    setText("[data-report-failure-windows]", Number(collection?.failure_windows) || 0);
     setText("[data-report-affected-targets]", Number(collection?.affected_targets) || 0);
     setText(
       "[data-report-last-incomplete]",

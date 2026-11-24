@@ -553,6 +553,9 @@ func TestBusinessReportFailureClearsStaleIntegrity(t *testing.T) {
 		`? "采集完整性暂时无法读取"`,
 		`"当前趋势和完整性结论均不可用，请重试后再判断消息量变化。"`,
 		`"[data-report-batch-count]",`,
+		`"[data-report-partial-batches]",`,
+		`"[data-report-failed-batches]",`,
+		`"[data-report-failure-windows]",`,
 		`"[data-report-last-incomplete]",`,
 	} {
 		if !strings.Contains(helper, required) {
