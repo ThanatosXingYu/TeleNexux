@@ -253,8 +253,8 @@ func TestAccountActionMenuStylesStayCompact(t *testing.T) {
 	}
 	accountActionsStyles := styles[accountActionsStart : accountActionsStart+accountActionsEnd]
 	for _, expected := range []string{
-		".accounts-table th:nth-child(7) {",
-		"width: 20%;",
+		".accounts-table th:nth-child(6) {",
+		"width: 12%;",
 		".account-actions {",
 		".account-action-more {",
 		".account-action-menu {",
@@ -279,10 +279,8 @@ func TestAccountActionMenuStylesStayCompact(t *testing.T) {
 	}
 	for _, expected := range []string{
 		"@media (min-width: 768px) and (max-width: 1100px)",
-		".accounts-table th:nth-child(7) {",
-		"width: 114px;",
-		"@media (min-width: 920px) and (max-width: 1100px)",
-		"width: 128px;",
+		".accounts-table th:nth-child(6) {",
+		"width: 11%;",
 		".accounts-table th:nth-child(5),",
 		"display: none;",
 		"grid-template-columns: minmax(0, 1fr);",
@@ -326,6 +324,133 @@ func TestAccountActionMenuStylesStayCompact(t *testing.T) {
 	}
 	if strings.Contains(intermediateRules, ".accounts-table-wrap") {
 		t.Error("a 1100px breakpoint must not hide the account table")
+	}
+}
+
+func TestAccountsTableUsesSixColumns(t *testing.T) {
+	content, err := os.ReadFile("../../templates/accounts.html")
+	if err != nil {
+		t.Fatalf("read accounts.html: %v", err)
+	}
+	template := string(content)
+	tableStart := strings.Index(template, `<table class="accounts-table">`)
+	if tableStart < 0 {
+		t.Fatal("accounts.html does not define the accounts table")
+	}
+	table := template[tableStart:]
+	headEnd := strings.Index(table, "</thead>")
+	if headEnd < 0 {
+		t.Fatal("accounts.html does not close the accounts table head")
+	}
+	tableHead := table[:headEnd]
+	headers := regexp.MustCompile(`(?s)<th\b[^>]*>.*?</th>`).FindAllString(tableHead, -1)
+	if len(headers) != 6 {
+		t.Fatalf("accounts table header count = %d, want 6", len(headers))
+	}
+	if !strings.Contains(headers[0], "data-account-select-all") {
+		t.Fatal("accounts table first column must be the account selection control")
+	}
+	for index, label := range []string{"身份", "联系方式", "状态", "代理", "操作"} {
+		if !strings.Contains(headers[index+1], ">"+label+"<") {
+			t.Errorf("accounts table column %d = %q, want %q", index+2, headers[index+1], label)
+		}
+	}
+}
+
+func TestAccountActionsKeepWebPrimaryAndMenuSecondary(t *testing.T) {
+	content, err := os.ReadFile("app.js")
+	if err != nil {
+		t.Fatalf("read app.js: %v", err)
+	}
+	script := string(content)
+	actionsStart := strings.Index(script, "const createAccountActions = (account) => {")
+	if actionsStart < 0 {
+		t.Fatal("app.js does not define createAccountActions")
+	}
+	actionsEnd := strings.Index(script[actionsStart:], "  const createAccountRowActions = (account) => {")
+	if actionsEnd < 0 {
+		t.Fatal("app.js does not delimit createAccountActions")
+	}
+	actions := script[actionsStart : actionsStart+actionsEnd]
+	normalStart := strings.Index(actions, `const webAction = document.createElement("a");`)
+	if normalStart < 0 {
+		t.Fatal("createAccountActions does not define the Web link")
+	}
+	normalActions := actions[normalStart:]
+	for _, expected := range []string{
+		`webAction.textContent = status.key === "online" ? "打开 Web" : "查看 Web";`,
+		`menu.className = "account-action-menu";`,
+		`trigger.append(
+      element("span", "", "更多"),`,
+		`appendMenuAction("重新登录"`,
+		`appendMenuAction("账号资料"`,
+		`account.proxy?.enabled ? "代理设置" : "配置代理"`,
+		`appendMenuAction("删除账号"`,
+	} {
+		if !strings.Contains(normalActions, expected) {
+			t.Errorf("createAccountActions missing %q", expected)
+		}
+	}
+	menuActionPattern := regexp.MustCompile(`appendMenuAction\(\s*"([^"]+)"`)
+	menuActions := menuActionPattern.FindAllStringSubmatch(normalActions, -1)
+	menuActionNames := make(map[string]int, len(menuActions))
+	for _, match := range menuActions {
+		menuActionNames[match[1]]++
+	}
+	for _, label := range []string{"校验状态", "重新登录", "账号资料", "删除账号"} {
+		if menuActionNames[label] == 0 {
+			t.Errorf("createAccountActions does not place %q in the more menu", label)
+		}
+	}
+	directAppends := regexp.MustCompile(`actionGroup\.append\([^;\n]+\);`).FindAllString(normalActions, -1)
+	if len(directAppends) != 1 {
+		t.Fatalf("normal account direct action appends = %q, want only the Web action and More trigger", directAppends)
+	}
+	if directAppends[0] != "actionGroup.append(webAction, more);" {
+		t.Errorf("normal account direct actions = %q, want only webAction and more", directAppends[0])
+	}
+}
+
+func TestAccountMobileCardsKeepActionsAndContactDetails(t *testing.T) {
+	content, err := os.ReadFile("app.js")
+	if err != nil {
+		t.Fatalf("read app.js: %v", err)
+	}
+	script := string(content)
+	cardStart := strings.Index(script, "const createAccountMobileCard = (account) => {")
+	if cardStart < 0 {
+		t.Fatal("app.js does not define createAccountMobileCard")
+	}
+	cardEnd := strings.Index(script[cardStart:], "  const closeProfileDialog = () => {")
+	if cardEnd < 0 {
+		t.Fatal("app.js does not delimit createAccountMobileCard")
+	}
+	card := script[cardStart : cardStart+cardEnd]
+	for _, expected := range []string{
+		`card.className = "account-mobile-card";`,
+		`details.className = "account-mobile-details";`,
+		`addDetail("手机号", copyValue(formatPhone(account.phone_number), "手机号", "phone"));`,
+		"\n    addDetail(\n      \"用户名\",",
+		`addDetail("最近更新", formatAccountDate(account.updated_at));`,
+		"\n    addDetail(\n      \"最近校验\",",
+		`addDetail("代理", proxyLabelFor(account));`,
+		`card.append(header, details, createAccountActionStack(account));`,
+	} {
+		if !strings.Contains(card, expected) {
+			t.Errorf("createAccountMobileCard missing %q", expected)
+		}
+	}
+	stackStart := strings.Index(script, "const createAccountActionStack = (account) => {")
+	if stackStart < 0 {
+		t.Fatal("app.js does not define createAccountActionStack")
+	}
+	stackEnd := strings.Index(script[stackStart:], "  const createAccountMobileCard = (account) => {")
+	if stackEnd < 0 {
+		t.Fatal("app.js does not delimit createAccountActionStack")
+	}
+	stack := script[stackStart : stackStart+stackEnd]
+	if !strings.Contains(stack, "stack.append(createAccountRowActions(account), accountRowFeedback(account.id));") {
+		t.Error("mobile account cards must reuse the shared account action stack")
 	}
 }
 
