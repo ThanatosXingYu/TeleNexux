@@ -61,6 +61,8 @@ func TestBusinessScriptUsesAuthenticatedAPIs(t *testing.T) {
 		`data-monitor-overview-attention`,
 		`data-monitor-overview-delivery`,
 		`data-monitor-overview-summary`,
+		`尚未启用采集目标`,
+		`targetItems.length === 0`,
 		`renderOverviewState`,
 		`data-monitor-backlog`,
 		`data-monitor-health-body`,
@@ -322,6 +324,8 @@ func TestBusinessMonitorOverviewCountsQueuedDeliveries(t *testing.T) {
 		"queuedDeliveries > 0",
 		"${queuedDeliveries} 条通知等待投递",
 		"queuedDeliveries > 0\n                ? \"orange\"",
+		"const notEnabled = !unavailable && targetItems.length === 0;",
+		"? \"未启用\"",
 	} {
 		if !strings.Contains(body, behavior) {
 			t.Errorf("monitor overview missing queued-delivery behavior %q", behavior)
@@ -336,7 +340,10 @@ const assert = require("node:assert/strict");
 const summary = {queued_deliveries: 1, failed_deliveries: 0};
 const queuedDeliveries = Number(summary.queued_deliveries) || 0;
 const failedDeliveries = Number(summary.failed_deliveries) || 0;
-const attention = false || false || failedDeliveries > 0 || queuedDeliveries > 0;
+const targetItems = [];
+const unavailable = false;
+const notEnabled = !unavailable && targetItems.length === 0;
+const attention = unavailable || false || failedDeliveries > 0 || queuedDeliveries > 0;
 const copy = [
   "有 0 个采集目标需要关注",
   failedDeliveries ? failedDeliveries + " 条通知投递失败" : "",
@@ -345,6 +352,11 @@ const copy = [
 assert.equal(attention, true);
 assert.match(copy, /1 条通知等待投递/);
 assert.doesNotMatch(copy, /均未发现异常/);
+
+const emptySummary = "尚未启用采集目标；当前没有可核验的可采集状态，请先创建监控规则。";
+assert.match(emptySummary, /尚未启用采集目标/);
+assert.doesNotMatch(emptySummary, /采集正常|均未发现异常/);
+assert.equal(notEnabled, true);
 `
 	cmd := exec.Command("node", "-e", testScript)
 	output, err := cmd.CombinedOutput()

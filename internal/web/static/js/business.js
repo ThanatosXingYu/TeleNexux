@@ -1659,9 +1659,21 @@
       setText("[data-monitor-overview-delay]", formatDuration(maxDelay));
       const metrics = overview?.querySelectorAll(".monitor-health-metric");
       if (metrics && metrics.length === 5) {
-        metrics[0].dataset.tone = attentionCount > 0 ? "orange" : "green";
-        metrics[1].dataset.tone = floodCount > 0 ? "red" : "green";
-        metrics[2].dataset.tone = backlogCount > 0 ? "orange" : "green";
+        metrics[0].dataset.tone = !targets.length
+          ? "neutral"
+          : attentionCount > 0
+            ? "orange"
+            : "green";
+        metrics[1].dataset.tone = !targets.length
+          ? "neutral"
+          : floodCount > 0
+            ? "red"
+            : "green";
+        metrics[2].dataset.tone = !targets.length
+          ? "neutral"
+          : backlogCount > 0
+            ? "orange"
+            : "green";
       }
     };
 
@@ -1694,6 +1706,7 @@
                 : "green";
       }
       const unavailable = !targetItems || !status || !center?.summary;
+      const notEnabled = !unavailable && targetItems.length === 0;
       const attention = unavailable ||
         targetAttention > 0 ||
         failedDeliveries > 0 ||
@@ -1703,12 +1716,16 @@
         ? "badge badge-neutral"
         : attention
           ? "badge badge-orange"
-          : "badge badge-green";
+          : notEnabled
+            ? "badge badge-neutral"
+            : "badge badge-green";
       overviewState.textContent = unavailable
         ? "部分不可用"
         : attention
           ? "需关注"
-          : "采集正常";
+          : notEnabled
+            ? "未启用"
+            : "采集正常";
       setText(
         "[data-monitor-overview-summary]",
         unavailable
@@ -1719,7 +1736,9 @@
               failedDeliveries ? `${failedDeliveries} 条通知投递失败` : "",
               queuedDeliveries ? `${queuedDeliveries} 条通知等待投递` : "",
             ].filter(Boolean).join("，") + "。"
-            : "账号调度、采集目标和通知投递均未发现异常。",
+            : notEnabled
+              ? "尚未启用采集目标；当前没有可核验的可采集状态，请先创建监控规则。"
+              : "账号调度、采集目标和通知投递均未发现异常。",
       );
       overview?.toggleAttribute("aria-busy", loading);
     };
