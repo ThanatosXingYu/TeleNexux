@@ -160,6 +160,7 @@
     profile: null,
     profileTarget: null,
     profileRequest: 0,
+    profileTrigger: null,
     toastTimer: 0,
     messagesRequest: 0,
     chatsRequest: 0,
@@ -2652,16 +2653,35 @@
     if (!elements.profilePanel) {
       return;
     }
+    if (open && !elements.profilePanel.hidden) {
+      return;
+    }
     if (!open) {
       state.profileRequest += 1;
+      const previousTrigger = state.profileTrigger;
+      elements.profilePanel.hidden = true;
+      root.querySelectorAll("[data-toggle-profile], [data-account-menu], [data-account-profile]").forEach((button) => {
+        button.setAttribute("aria-expanded", "false");
+      });
+      if (previousTrigger?.isConnected) {
+        previousTrigger.focus({preventScroll: true});
+      } else {
+        root.querySelector("[data-toggle-profile]")?.focus({preventScroll: true});
+      }
+      state.profileTrigger = null;
+      return;
     }
-    elements.profilePanel.hidden = !open;
+    const trigger = document.activeElement?.closest?.(
+        "[data-toggle-profile], [data-account-menu], [data-account-profile]",
+      );
+    if (trigger) {
+      state.profileTrigger = trigger;
+    }
+    elements.profilePanel.hidden = false;
     root.querySelectorAll("[data-toggle-profile], [data-account-menu], [data-account-profile]").forEach((button) => {
-      button.setAttribute("aria-expanded", String(open));
+      button.setAttribute("aria-expanded", "true");
     });
-    if (open) {
-      elements.profilePanel.querySelector("[data-close-profile]")?.focus();
-    }
+    elements.profilePanel.querySelector("[data-close-profile]")?.focus();
   };
 
   root.querySelector("[data-back-to-list]")?.addEventListener("click", () => {
