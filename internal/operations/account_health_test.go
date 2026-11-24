@@ -104,7 +104,7 @@ INSERT INTO monitor_checkpoints (
 	}
 	if healthy.Capabilities.Collection.Reason != "1 / 2 个采集目标连续失败" ||
 		healthy.Capabilities.Collection.CheckedAt == nil ||
-		!healthy.Capabilities.Collection.CheckedAt.Equal(now.Add(-2*time.Minute)) {
+		!healthy.Capabilities.Collection.CheckedAt.Equal(now.Add(-time.Minute)) {
 		t.Fatalf("account 7 collection explanation = %+v", healthy.Capabilities.Collection)
 	}
 	offline := byID[8]

@@ -83,6 +83,8 @@ func TestScriptUsesOnlyReferencedControls(t *testing.T) {
 		`accountHealthCoreCapabilities`,
 		`accountHealthSupportCapabilities`,
 		`createCapabilityCell`,
+		`const checkedLabel = key === "collection" ? "最近成功" : "校验于";`,
+		`createCapabilityCell(healthCapabilities[key], checkedLabel)`,
 		`loadAccountHealth`,
 		`账号健康状态暂时不可用`,
 		`item.last_verified_at = outcome.verified_at || item.last_verified_at`,

@@ -224,8 +224,8 @@ SELECT target.account_id,
 	COALESCE(SUM(CASE WHEN COALESCE(checkpoint.backlog_detected, 0) <> 0 THEN 1 ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN LOWER(COALESCE(checkpoint.last_error, '')) LIKE '%rate limited%'
 		OR LOWER(COALESCE(checkpoint.last_error, '')) LIKE '%flood%' THEN 1 ELSE 0 END), 0),
-	COALESCE(MIN(NULLIF(checkpoint.last_error, '')), ''),
-	COALESCE(MIN(NULLIF(checkpoint.last_success_at, '')), '')
+	COALESCE(MAX(NULLIF(checkpoint.last_error, '')), ''),
+	COALESCE(MAX(NULLIF(checkpoint.last_success_at, '')), '')
 FROM (
 	SELECT DISTINCT account_id, peer_type, peer_id
 	FROM monitor_rules

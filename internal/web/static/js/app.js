@@ -1083,7 +1083,7 @@
     return wrapper;
   };
 
-  const createCapabilityCell = (capability) => {
+  const createCapabilityCell = (capability, checkedLabel = "校验于") => {
     const wrapper = document.createElement("div");
     wrapper.className = "health-capability";
     const status = capability?.status || "not_applicable";
@@ -1102,7 +1102,7 @@
       wrapper.append(element(
         "small",
         "health-checked-at",
-        `校验于 ${formatAccountDate(capability.checked_at)}`,
+        `${checkedLabel} ${formatAccountDate(capability.checked_at)}`,
       ));
     }
     return wrapper;
@@ -1117,9 +1117,10 @@
     capabilities.forEach(([key, capabilityLabel]) => {
       const item = document.createElement("div");
       item.className = "account-health-capability-item";
+      const checkedLabel = key === "collection" ? "最近成功" : "校验于";
       item.append(
         element("span", "account-health-capability-label", capabilityLabel),
-        createCapabilityCell(healthCapabilities[key]),
+        createCapabilityCell(healthCapabilities[key], checkedLabel),
       );
       grid.append(item);
     });
