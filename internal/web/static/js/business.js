@@ -3309,11 +3309,24 @@
         element(
           "small",
           "",
-          `消息 #${source.message_id} · 证据 ${String(source.evidence_event_id || "未记录").slice(0, 16)}`,
+          `消息 #${source.message_id} · 证据 ${String(source.evidence_event_id || "未记录")}`,
         ),
       );
       if (source.text_preview) {
         copy.append(element("p", "business-message-preview", source.text_preview));
+      }
+      if (
+        Number(source.account_id) > 0 &&
+        Number(source.peer_id) > 0 &&
+        Number(source.message_id) > 0
+      ) {
+        const query = new URLSearchParams({
+          chat: `${source.peer_type}:${source.peer_id}`,
+          message: String(source.message_id),
+        });
+        const locate = element("a", "text-button", "定位原消息");
+        locate.href = `/accounts/${encodeURIComponent(source.account_id)}/web?${query}`;
+        copy.append(locate);
       }
       row.append(icon, copy);
       return row;
