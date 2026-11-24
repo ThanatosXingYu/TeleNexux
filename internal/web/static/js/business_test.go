@@ -352,3 +352,39 @@ assert.doesNotMatch(copy, /均未发现异常/);
 		t.Fatalf("business.js queued-delivery behavior failed: %v\n%s", err, output)
 	}
 }
+
+func TestGlobalNotificationFailureClearsStaleSummary(t *testing.T) {
+	content, err := os.ReadFile("business.js")
+	if err != nil {
+		t.Fatalf("read business.js: %v", err)
+	}
+	script := string(content)
+	start := strings.Index(script, "  const initGlobalNotifications = () => {")
+	end := strings.Index(script[start:], "\n  const initDashboard = () => {")
+	if start < 0 || end <= 0 {
+		t.Fatal("global notification behavior is missing")
+	}
+	body := script[start : start+end]
+	for _, required := range []string{
+		`if (requestError.status === 403) {`,
+		`trigger.classList.remove("has-unread-notifications");`,
+		`summary?.setAttribute("hidden", "");`,
+		`list.replaceChildren();`,
+		`empty?.removeAttribute("hidden");`,
+		`emptyTitle.textContent = "通知读取失败";`,
+		`emptyCopy.textContent = "当前无法确认告警和投递状态，请稍后重试。";`,
+		`showNotice(error, requestError.message, true);`,
+	} {
+		if !strings.Contains(body, required) {
+			t.Errorf("global notification failure handling missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		`emptyTitle.textContent = "暂无新通知";`,
+		`summary?.removeAttribute("hidden");`,
+	} {
+		if strings.Count(body, forbidden) > 1 {
+			t.Errorf("global notification failure must not render stale success state %q", forbidden)
+		}
+	}
+}

@@ -845,9 +845,16 @@
           trigger.hidden = true;
           return;
         }
+        trigger.classList.remove("has-unread-notifications");
+        summary?.setAttribute("hidden", "");
+        list.replaceChildren();
+        empty?.removeAttribute("hidden");
         if (emptyTitle && emptyCopy) {
           emptyTitle.textContent = "通知读取失败";
-          emptyCopy.textContent = "请稍后重试。";
+          emptyCopy.textContent = "当前无法确认告警和投递状态，请稍后重试。";
+        }
+        if (note) {
+          note.hidden = true;
         }
         showNotice(error, requestError.message, true);
       } finally {
