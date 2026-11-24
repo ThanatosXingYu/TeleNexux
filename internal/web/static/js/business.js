@@ -2845,6 +2845,8 @@
     const sessionKey = `telenexus.messages.last-filter.v1:${viewOwner}`;
     let offset = 0;
     let total = 0;
+    let requestID = 0;
+    let loading = false;
     let accounts = [];
     let savedViews = [];
     const limit = 50;
@@ -2909,7 +2911,10 @@
 
     const rememberSessionFilter = () => {
       try {
-        window.sessionStorage.setItem(sessionKey, JSON.stringify(filterState()));
+        window.sessionStorage.setItem(sessionKey, JSON.stringify({
+          ...filterState(),
+          offset: Math.max(0, Math.floor(offset / limit) * limit),
+        }));
       } catch {
         // Session storage may be disabled by the browser.
       }
@@ -2919,8 +2924,13 @@
       try {
         const parsed = JSON.parse(window.sessionStorage.getItem(sessionKey) || "null");
         applyFilterState(parsed);
+        const restoredOffset = Number(parsed?.offset);
+        offset = Number.isSafeInteger(restoredOffset) && restoredOffset >= 0
+          ? Math.floor(restoredOffset / limit) * limit
+          : 0;
       } catch {
         window.sessionStorage.removeItem(sessionKey);
+        offset = 0;
       }
     };
 
@@ -2991,9 +3001,17 @@
     };
 
     const load = async () => {
+      if (loading) {
+        return;
+      }
+      loading = true;
+      const currentRequest = ++requestID;
       showNotice(error);
       try {
         const payload = await api(`/api/v1/messages?${queryFromForm()}`);
+        if (currentRequest !== requestID) {
+          return;
+        }
         const items = Array.isArray(payload?.items) ? payload.items : [];
         total = Number(payload?.total) || 0;
         const accountMap = accountMapFrom(accounts);
@@ -3034,7 +3052,13 @@
           next.disabled = offset + limit >= total;
         }
       } catch (requestError) {
-        showNotice(error, requestError.message, true);
+        if (currentRequest === requestID) {
+          showNotice(error, requestError.message, true);
+        }
+      } finally {
+        if (currentRequest === requestID) {
+          loading = false;
+        }
       }
     };
 
