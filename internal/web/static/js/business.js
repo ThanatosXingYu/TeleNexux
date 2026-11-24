@@ -3803,6 +3803,12 @@
     const eventNotice = document.querySelector("[data-case-event-notice]");
     const referenceNotice = document.querySelector("[data-case-reference-notice]");
     const referenceKind = document.querySelector("[data-case-reference-kind]");
+    const sourceQuery = document.querySelector("[data-case-source-query]");
+    const sourceResults = document.querySelector("[data-case-source-results]");
+    const sourceHint = document.querySelector("[data-case-source-hint]");
+    const sourceSelected = document.querySelector("[data-case-source-selected]");
+    const sourceSelectedCopy = document.querySelector("[data-case-source-selected-copy]");
+    const sourceClear = document.querySelector("[data-case-source-clear]");
     const statusLabels = {
       open: "进行中",
       closed: "已关闭",
@@ -3829,6 +3835,8 @@
     let permissionsLoaded = false;
     let loading = false;
     let requestID = 0;
+    let sourceRequestID = 0;
+    let sourceTimer = 0;
 
     const closeDialog = (dialog) => {
       if (dialog?.open) {
@@ -3866,7 +3874,8 @@
       if (versionConflict(requestError)) {
         return "案件已被其他操作更新，请刷新后重新编辑。";
       }
-      if (requestError?.code === "case_reference_not_found") {
+      if (requestError?.code === "case_reference_not_found" ||
+          requestError?.code === "invalid_case_reference") {
         return "指定的证据、批次或告警不存在，请核对来源 ID。";
       }
       return requestError?.message || "案件操作失败";
@@ -4491,6 +4500,131 @@
       document.querySelectorAll("[data-case-reference-field]").forEach((field) => {
         field.hidden = field.dataset.caseReferenceField !== kind;
       });
+      clearSourceSelection();
+      if (sourceQuery) {
+        sourceQuery.value = "";
+      }
+      sourceResults?.replaceChildren();
+      sourceResults?.setAttribute("hidden", "");
+      if (sourceHint) {
+        sourceHint.textContent = "默认查询最近 7 天，最多返回 50 条定位元数据。";
+      }
+      searchCaseSources("");
+    };
+    const referenceField = (kind) => ({
+      evidence: "evidence_event_id",
+      batch: "batch_id",
+      alert: "alert_id",
+    })[kind] || "";
+    const clearSourceSelection = () => {
+      sourceSelected?.setAttribute("hidden", "");
+      if (sourceSelectedCopy) {
+        sourceSelectedCopy.textContent = "";
+      }
+    };
+    const sourceOptionCopy = (item) => {
+      const parts = [
+        item.kind === "evidence"
+          ? `证据 ${item.id}`
+          : item.kind === "batch"
+            ? `批次 ${item.id}`
+            : `告警 #${item.id}`,
+        item.peer_title || `${peerLabels[item.peer_type] || "会话"} ${item.peer_id}`,
+        `账号 ${item.account_id}`,
+      ];
+      if (item.message_id) {
+        parts.push(`消息 #${item.message_id}`);
+      }
+      if (item.status) {
+        parts.push(item.status);
+      }
+      if (item.rule_name) {
+        parts.push(item.rule_name);
+      }
+      if (item.observed_at) {
+        parts.push(formatDate(item.observed_at));
+      } else if (item.finished_at) {
+        parts.push(formatDate(item.finished_at));
+      } else if (item.created_at) {
+        parts.push(formatDate(item.created_at));
+      }
+      return parts.filter(Boolean).join(" · ");
+    };
+    const chooseSource = (item) => {
+      const kind = referenceKind?.value || "evidence";
+      if (!item || item.kind !== kind) {
+        return;
+      }
+      const field = referenceField(kind);
+      const input = referenceForm?.elements.namedItem(field);
+      if (input) {
+        input.value = String(item.id || "");
+      }
+      if (sourceSelectedCopy) {
+        sourceSelectedCopy.textContent = sourceOptionCopy(item);
+      }
+      sourceSelected?.removeAttribute("hidden");
+      if (sourceResults) {
+        sourceResults.hidden = true;
+      }
+      if (sourceQuery) {
+        sourceQuery.value = "";
+      }
+      if (sourceHint) {
+        sourceHint.textContent = "已选择来源；仍可展开手工 ID 修改。";
+      }
+      showNotice(referenceNotice);
+    };
+    const renderSourceOptions = (items) => {
+      if (!sourceResults) {
+        return;
+      }
+      sourceResults.replaceChildren(...items.map((item) => {
+        const button = element("button", "case-source-option");
+        button.type = "button";
+        button.setAttribute("role", "option");
+        button.append(
+          element("strong", "", item.kind === "alert" ? `告警 #${item.id}` : item.id),
+          element("small", "", sourceOptionCopy(item)),
+        );
+        button.addEventListener("click", () => chooseSource(item));
+        return button;
+      }));
+      sourceResults.hidden = items.length === 0;
+      if (!items.length && sourceHint) {
+        sourceHint.textContent = "没有符合条件且仍可引用的来源。";
+      }
+    };
+    const searchCaseSources = async (query) => {
+      if (!referenceForm || !sourceResults || !canWrite()) {
+        return;
+      }
+      const currentRequest = ++sourceRequestID;
+      const kind = referenceKind?.value || "evidence";
+      const params = new URLSearchParams({kind, limit: "50"});
+      if (String(query || "").trim()) {
+        params.set("q", String(query || "").trim());
+      }
+      sourceResults.setAttribute("aria-busy", "true");
+      try {
+        const payload = await api(`/api/v1/cases/sources?${params}`);
+        if (currentRequest !== sourceRequestID ||
+            kind !== (referenceKind?.value || "evidence")) {
+          return;
+        }
+        renderSourceOptions(Array.isArray(payload?.items) ? payload.items : []);
+      } catch (requestError) {
+        if (currentRequest !== sourceRequestID) {
+          return;
+        }
+        sourceResults.replaceChildren();
+        sourceResults.hidden = true;
+        if (sourceHint) {
+          sourceHint.textContent = requestError.message || "来源候选读取失败。";
+        }
+      } finally {
+        sourceResults.removeAttribute("aria-busy");
+      }
     };
     const openReference = () => {
       if (!selectedCase || !canWrite()) {
@@ -4500,6 +4634,7 @@
       updateReferenceField();
       showNotice(referenceNotice);
       referenceDialog?.showModal();
+      sourceQuery?.focus();
     };
 
     document.querySelectorAll("[data-case-create]").forEach((button) => {
@@ -4514,6 +4649,25 @@
     document.querySelector("[data-case-event-open]")?.addEventListener("click", openEvent);
     document.querySelector("[data-case-reference-open]")?.addEventListener("click", openReference);
     referenceKind?.addEventListener("change", updateReferenceField);
+    sourceQuery?.addEventListener("input", () => {
+      window.clearTimeout(sourceTimer);
+      sourceTimer = window.setTimeout(() => {
+        searchCaseSources(sourceQuery.value);
+      }, 220);
+    });
+    sourceClear?.addEventListener("click", () => {
+      const field = referenceField(referenceKind?.value || "evidence");
+      const input = referenceForm?.elements.namedItem(field);
+      if (input) {
+        input.value = "";
+      }
+      clearSourceSelection();
+      if (sourceHint) {
+        sourceHint.textContent = "默认查询最近 7 天，最多返回 50 条定位元数据。";
+      }
+      searchCaseSources("");
+      sourceQuery?.focus();
+    });
     document.querySelector("[data-case-refresh]")?.addEventListener("click", () => load());
     document.querySelectorAll("[data-case-tab]").forEach((tab) => {
       tab.addEventListener("click", () => setTab(tab.dataset.caseTab));
@@ -4662,6 +4816,7 @@
           body: JSON.stringify(payload),
         });
         closeDialog(referenceDialog);
+        clearSourceSelection();
         showToast("案件引用已添加");
         await load();
         setTab("references");
@@ -4675,7 +4830,7 @@
     [createDialog, editDialog, eventDialog, referenceDialog].forEach((dialog) => {
       dialog?.addEventListener("click", (event) => {
         if (event.target === dialog) {
-          dialog.close();
+          closeDialog(dialog);
         }
       });
     });

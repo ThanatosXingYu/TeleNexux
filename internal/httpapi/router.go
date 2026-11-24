@@ -218,6 +218,10 @@ type OperationsService interface {
 	DeleteRule(ctx context.Context, id int64) error
 	CreateCase(ctx context.Context, input operations.CaseCreateInput) (operations.Case, error)
 	ListCases(ctx context.Context, limit int) ([]operations.Case, error)
+	ListCaseSourceOptions(
+		ctx context.Context,
+		query operations.CaseSourceOptionQuery,
+	) ([]operations.CaseSourceOption, error)
 	GetCase(ctx context.Context, id int64) (operations.CaseDetail, error)
 	UpdateCase(ctx context.Context, id int64, input operations.CaseUpdateInput) (operations.Case, error)
 	AddCaseEvent(ctx context.Context, id int64, input operations.CaseEventInput) (operations.Case, error)
@@ -434,6 +438,8 @@ func (a *API) Handler() http.Handler {
 		a.requireAPIPermission(auth.PermissionMonitorOperate, a.runMonitor))
 	mux.HandleFunc("GET /api/v1/cases",
 		a.requireAPIPermission(auth.PermissionCaseRead, a.listCases))
+	mux.HandleFunc("GET /api/v1/cases/sources",
+		a.requireAPIPermission(auth.PermissionCaseRead, a.listCaseSourceOptions))
 	mux.HandleFunc("POST /api/v1/cases",
 		a.requireAPIPermission(auth.PermissionCaseWrite, a.createCase))
 	mux.HandleFunc("GET /api/v1/cases/{id}",
@@ -1608,6 +1614,32 @@ func (a *API) listCases(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+func (a *API) listCaseSourceOptions(w http.ResponseWriter, r *http.Request) {
+	if !a.prepareOperations(w) {
+		return
+	}
+	limit, ok := parseLimit(w, r, 50)
+	if !ok {
+		return
+	}
+	query, ok := parseCaseSourceOptionQuery(w, r, limit)
+	if !ok {
+		return
+	}
+	items, err := a.operations.ListCaseSourceOptions(r.Context(), query)
+	if err != nil {
+		if errors.Is(err, operations.ErrCaseInvalid) {
+			writeError(w, http.StatusBadRequest, "invalid_case_source_query", err.Error())
+			return
+		}
+		a.logger.Error("list case source options failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "case_sources_unavailable",
+			"无法读取案件来源候选")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
 func (a *API) createCase(w http.ResponseWriter, r *http.Request) {
 	if !a.prepareOperations(w) {
 		return
@@ -1797,7 +1829,7 @@ func (a *API) writeCaseReferenceError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "case_version_conflict",
 			"案件版本已变化，请刷新后重试")
 	case errors.Is(err, operations.ErrCaseInvalid):
-		writeError(w, http.StatusNotFound, "case_reference_not_found", err.Error())
+		writeError(w, http.StatusUnprocessableEntity, "invalid_case_reference", err.Error())
 	default:
 		a.logger.Error("investigation case reference operation failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "case_reference_failed",
@@ -1888,6 +1920,39 @@ func parseOptionalQueryTime(value string) (time.Time, error) {
 		return time.Time{}, nil
 	}
 	return time.Parse(time.RFC3339, value)
+}
+
+func parseCaseSourceOptionQuery(
+	w http.ResponseWriter,
+	r *http.Request,
+	limit int,
+) (operations.CaseSourceOptionQuery, bool) {
+	values := r.URL.Query()
+	kind := strings.TrimSpace(values.Get("kind"))
+	if kind == "" {
+		writeError(w, http.StatusBadRequest, "invalid_case_source_query",
+			"kind must be evidence, batch, or alert")
+		return operations.CaseSourceOptionQuery{}, false
+	}
+	from, err := parseOptionalQueryTime(values.Get("from"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_case_source_query",
+			"from must be an RFC3339 timestamp")
+		return operations.CaseSourceOptionQuery{}, false
+	}
+	to, err := parseOptionalQueryTime(values.Get("to"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_case_source_query",
+			"to must be an RFC3339 timestamp")
+		return operations.CaseSourceOptionQuery{}, false
+	}
+	return operations.CaseSourceOptionQuery{
+		Kind:  kind,
+		Query: values.Get("q"),
+		From:  from,
+		To:    to,
+		Limit: limit,
+	}, true
 }
 
 type loginAttempt struct {
@@ -4223,6 +4288,7 @@ func shouldAuditRequest(method, pattern string) bool {
 	switch route {
 	case "/api/v1/health",
 		"/api/v1/search/health",
+		"/api/v1/cases/sources",
 		"/api/v1/telegram/auth/qr/{loginID}",
 		"/api/v1/accounts/{id}/avatar",
 		"/api/v1/accounts/{id}/chats/{peerType}/{peerID}/avatar",

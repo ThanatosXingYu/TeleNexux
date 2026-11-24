@@ -181,6 +181,9 @@ func TestBusinessPagesExposeRealDataControls(t *testing.T) {
 			`role="tabpanel"`,
 			"data-case-detail-empty-title",
 			"data-case-create-form",
+			"data-case-source-query",
+			"data-case-source-results",
+			"data-case-source-clear",
 		},
 		"/reports": {
 			"data-report-chart",

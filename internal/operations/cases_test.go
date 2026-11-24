@@ -2,6 +2,7 @@ package operations
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -405,6 +406,129 @@ DELETE FROM evidence_events WHERE event_id = ?`, events[0].EventID,
 		!detail.SourceChains[0].Batch.Available ||
 		!strings.Contains(detail.SourceChains[0].Reason, "留存清理") {
 		t.Fatalf("stale source chain = %+v", detail.SourceChains)
+	}
+}
+
+func TestCaseSourceOptionsLimitSafeMetadataAndWindow(t *testing.T) {
+	ctx := context.Background()
+	service := newTestService(t)
+	now := time.Date(2026, 11, 24, 15, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+	if _, err := service.CreateRule(
+		ctx,
+		"Source options",
+		11,
+		"user",
+		99,
+		"Contact",
+		[]string{"login"},
+	); err != nil {
+		t.Fatalf("CreateRule() error = %v", err)
+	}
+	batch, err := service.IngestBatch(ctx, IngestBatchInput{
+		BatchID:         "source-options-batch",
+		Source:          "test",
+		AccountID:       11,
+		PeerType:        "user",
+		PeerID:          99,
+		PeerTitle:       "Contact",
+		CheckpointAfter: 33,
+		Complete:        true,
+		Messages: []MessageRecord{{
+			AccountID: 11,
+			PeerType:  "user",
+			PeerID:    99,
+			PeerTitle: "Contact",
+			MessageID: 33,
+			Sender:    "Contact",
+			Text:      "private login code",
+			Media: MediaRecord{
+				Type:          "document",
+				FileReference: "secret-file-reference",
+				AccessHash:    123456,
+			},
+			SentAt: now,
+		}},
+	})
+	if err != nil || len(batch.Alerts) != 1 {
+		t.Fatalf("IngestBatch() = %+v, %v", batch, err)
+	}
+	events, err := service.ListEvidenceEvents(ctx, 11, "user", 99, 33, 10)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("ListEvidenceEvents() = %+v, %v", events, err)
+	}
+
+	for _, test := range []struct {
+		kind      string
+		id        string
+		messageID int
+	}{
+		{CaseReferenceEvidence, events[0].EventID, 33},
+		{CaseReferenceBatch, "source-options-batch", 0},
+		{CaseReferenceAlert, "1", 33},
+	} {
+		t.Run(test.kind, func(t *testing.T) {
+			items, err := service.ListCaseSourceOptions(ctx, CaseSourceOptionQuery{
+				Kind:  test.kind,
+				Query: test.id,
+				Limit: 1000,
+			})
+			if err != nil {
+				t.Fatalf("ListCaseSourceOptions() error = %v", err)
+			}
+			if len(items) != 1 || items[0].ID != test.id ||
+				items[0].Kind != test.kind ||
+				items[0].AccountID != 11 ||
+				items[0].PeerType != "user" ||
+				items[0].PeerID != 99 ||
+				items[0].MessageID != test.messageID {
+				t.Fatalf("source options = %+v", items)
+			}
+		})
+	}
+
+	titleItems, err := service.ListCaseSourceOptions(ctx, CaseSourceOptionQuery{
+		Kind:  CaseReferenceEvidence,
+		Query: "Contact",
+	})
+	if err != nil || len(titleItems) != 1 || titleItems[0].PeerTitle != "Contact" {
+		t.Fatalf("title source options = %+v, %v", titleItems, err)
+	}
+
+	encoded, err := json.Marshal(titleItems)
+	if err != nil {
+		t.Fatalf("marshal source options: %v", err)
+	}
+	for _, sensitive := range []string{
+		"private login code",
+		"secret-file-reference",
+		"access_hash",
+		"file_reference",
+		"raw_json",
+		"media_json",
+	} {
+		if strings.Contains(string(encoded), sensitive) {
+			t.Fatalf("source options leaked %q: %s", sensitive, encoded)
+		}
+	}
+
+	for _, invalid := range []CaseSourceOptionQuery{
+		{Kind: "message"},
+		{Kind: CaseReferenceEvidence, Query: strings.Repeat("a", 121)},
+		{
+			Kind: CaseReferenceEvidence,
+			From: now.Add(-91 * 24 * time.Hour),
+			To:   now,
+		},
+		{
+			Kind: CaseReferenceEvidence,
+			From: now,
+			To:   now.Add(-time.Hour),
+		},
+	} {
+		if _, err := service.ListCaseSourceOptions(ctx, invalid); !errors.Is(err, ErrCaseInvalid) {
+			t.Errorf("ListCaseSourceOptions(%+v) error = %v, want ErrCaseInvalid", invalid, err)
+		}
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -3526,6 +3527,54 @@ func TestInvestigationCaseSourceChainAPIDoesNotExposeEvidenceContent(t *testing.
 		!strings.Contains(body, `"schema_version":4`) ||
 		!strings.Contains(body, `"delivery"`) {
 		t.Fatalf("source chain response = %s", body)
+	}
+
+	sourceURL := "/api/v1/cases/sources?kind=evidence&q=" +
+		url.QueryEscape(events[0].EventID)
+	sourceRecorder := httptest.NewRecorder()
+	authenticated.ServeHTTP(sourceRecorder, httptest.NewRequest(
+		http.MethodGet,
+		sourceURL,
+		nil,
+	))
+	if sourceRecorder.Code != http.StatusOK {
+		t.Fatalf("case sources status = %d; body: %s",
+			sourceRecorder.Code, sourceRecorder.Body.String())
+	}
+	sourceBody := sourceRecorder.Body.String()
+	if !strings.Contains(sourceBody, events[0].EventID) ||
+		!strings.Contains(sourceBody, `"peer_title":"Operations"`) {
+		t.Fatalf("case source options = %s", sourceBody)
+	}
+	for _, sensitive := range []string{
+		"sensitive message body",
+		"secret-file-reference",
+		"access_hash",
+		"file_reference",
+		"raw_json",
+		"media_json",
+	} {
+		if strings.Contains(sourceBody, sensitive) {
+			t.Fatalf("case source options leaked %q: %s", sensitive, sourceBody)
+		}
+	}
+
+	for _, invalidURL := range []string{
+		"/api/v1/cases/sources",
+		"/api/v1/cases/sources?kind=message",
+		"/api/v1/cases/sources?kind=evidence&from=invalid",
+	} {
+		invalidRecorder := httptest.NewRecorder()
+		authenticated.ServeHTTP(invalidRecorder, httptest.NewRequest(
+			http.MethodGet,
+			invalidURL,
+			nil,
+		))
+		if invalidRecorder.Code != http.StatusBadRequest ||
+			!strings.Contains(invalidRecorder.Body.String(), `"code":"invalid_case_source_query"`) {
+			t.Fatalf("invalid source query %q = %d %s",
+				invalidURL, invalidRecorder.Code, invalidRecorder.Body.String())
+		}
 	}
 }
 

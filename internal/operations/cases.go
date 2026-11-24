@@ -20,6 +20,11 @@ const (
 	CaseReferenceEvidence = "evidence"
 	CaseReferenceAlert    = "alert"
 	CaseReferenceBatch    = "batch"
+
+	caseSourceDefaultWindow = 7 * 24 * time.Hour
+	caseSourceMaximumWindow = 90 * 24 * time.Hour
+	caseSourceDefaultLimit  = 20
+	caseSourceMaximumLimit  = 50
 )
 
 var (
@@ -199,9 +204,319 @@ type CaseSourceDelivery struct {
 	DataState     string     `json:"data_state"`
 }
 
+type CaseSourceOptionQuery struct {
+	Kind  string
+	Query string
+	From  time.Time
+	To    time.Time
+	Limit int
+}
+
+type CaseSourceOption struct {
+	ID         string     `json:"id"`
+	Kind       string     `json:"kind"`
+	AccountID  int64      `json:"account_id"`
+	PeerType   string     `json:"peer_type"`
+	PeerID     int64      `json:"peer_id"`
+	PeerTitle  string     `json:"peer_title"`
+	MessageID  int        `json:"message_id,omitempty"`
+	BatchID    string     `json:"batch_id,omitempty"`
+	Source     string     `json:"source,omitempty"`
+	Status     string     `json:"status,omitempty"`
+	EventType  string     `json:"event_type,omitempty"`
+	Version    int        `json:"version,omitempty"`
+	RuleName   string     `json:"rule_name,omitempty"`
+	Severity   string     `json:"severity,omitempty"`
+	Fetched    int        `json:"fetched_count,omitempty"`
+	Events     int        `json:"event_count,omitempty"`
+	ObservedAt *time.Time `json:"observed_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	CreatedAt  *time.Time `json:"created_at,omitempty"`
+}
+
 type CaseMutation struct {
 	Case      Case           `json:"case"`
 	Reference *CaseReference `json:"reference,omitempty"`
+}
+
+func (s *Service) ListCaseSourceOptions(
+	ctx context.Context,
+	query CaseSourceOptionQuery,
+) ([]CaseSourceOption, error) {
+	query.Kind = strings.TrimSpace(query.Kind)
+	query.Query = strings.TrimSpace(query.Query)
+	if query.Kind != CaseReferenceEvidence &&
+		query.Kind != CaseReferenceBatch &&
+		query.Kind != CaseReferenceAlert {
+		return nil, fmt.Errorf("%w: source kind must be evidence, batch, or alert", ErrCaseInvalid)
+	}
+	if utf8.RuneCountInString(query.Query) > 120 {
+		return nil, fmt.Errorf("%w: source search is too long", ErrCaseInvalid)
+	}
+	from, to, err := normalizeCaseSourceWindow(query.From, query.To, s.now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	limit := normalizeLimit(query.Limit, caseSourceDefaultLimit, caseSourceMaximumLimit)
+	pattern := escapeLike(query.Query) + "%"
+	titlePattern := "%" + escapeLike(query.Query) + "%"
+	switch query.Kind {
+	case CaseReferenceEvidence:
+		return s.listCaseEvidenceSourceOptions(
+			ctx,
+			pattern,
+			titlePattern,
+			from,
+			to,
+			limit,
+		)
+	case CaseReferenceBatch:
+		return s.listCaseBatchSourceOptions(
+			ctx,
+			pattern,
+			titlePattern,
+			from,
+			to,
+			limit,
+		)
+	default:
+		return s.listCaseAlertSourceOptions(
+			ctx,
+			pattern,
+			titlePattern,
+			from,
+			to,
+			limit,
+		)
+	}
+}
+
+func (s *Service) listCaseEvidenceSourceOptions(
+	ctx context.Context,
+	pattern string,
+	titlePattern string,
+	from time.Time,
+	to time.Time,
+	limit int,
+) ([]CaseSourceOption, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT event_id, batch_id, account_id, peer_type, peer_id, peer_title,
+	message_id, event_type, version, observed_at
+FROM evidence_events
+WHERE observed_at >= ? AND observed_at <= ?
+	AND (event_id LIKE ? ESCAPE '!' OR peer_title LIKE ? ESCAPE '!')
+ORDER BY observed_at DESC, sequence DESC
+LIMIT ?`,
+		from.Format(time.RFC3339Nano),
+		to.Format(time.RFC3339Nano),
+		pattern,
+		titlePattern,
+		limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list case evidence source options: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	items := make([]CaseSourceOption, 0, limit)
+	for rows.Next() {
+		var (
+			item       CaseSourceOption
+			observedAt string
+		)
+		if err := rows.Scan(
+			&item.ID,
+			&item.BatchID,
+			&item.AccountID,
+			&item.PeerType,
+			&item.PeerID,
+			&item.PeerTitle,
+			&item.MessageID,
+			&item.EventType,
+			&item.Version,
+			&observedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan case evidence source option: %w", err)
+		}
+		item.Kind = CaseReferenceEvidence
+		item.ObservedAt, err = optionalRFC3339(observedAt)
+		if err != nil {
+			return nil, fmt.Errorf("parse case evidence source time: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate case evidence source options: %w", err)
+	}
+	return items, nil
+}
+
+func (s *Service) listCaseBatchSourceOptions(
+	ctx context.Context,
+	pattern string,
+	titlePattern string,
+	from time.Time,
+	to time.Time,
+	limit int,
+) ([]CaseSourceOption, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT b.batch_id, b.source, b.account_id, b.peer_type, b.peer_id,
+	COALESCE((
+		SELECT MAX(e.peer_title)
+		FROM evidence_events e
+		WHERE e.batch_id = b.batch_id
+	), ''),
+	b.status, b.fetched_count, b.event_count, b.finished_at
+FROM ingestion_batches b
+WHERE b.finished_at >= ? AND b.finished_at <= ?
+	AND (
+		b.batch_id LIKE ? ESCAPE '!'
+		OR EXISTS (
+			SELECT 1
+			FROM evidence_events e
+			WHERE e.batch_id = b.batch_id AND e.peer_title LIKE ? ESCAPE '!'
+		)
+	)
+ORDER BY b.finished_at DESC, b.batch_id DESC
+LIMIT ?`,
+		from.Format(time.RFC3339Nano),
+		to.Format(time.RFC3339Nano),
+		pattern,
+		titlePattern,
+		limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list case batch source options: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	items := make([]CaseSourceOption, 0, limit)
+	for rows.Next() {
+		var (
+			item       CaseSourceOption
+			finishedAt string
+		)
+		if err := rows.Scan(
+			&item.ID,
+			&item.Source,
+			&item.AccountID,
+			&item.PeerType,
+			&item.PeerID,
+			&item.PeerTitle,
+			&item.Status,
+			&item.Fetched,
+			&item.Events,
+			&finishedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan case batch source option: %w", err)
+		}
+		item.Kind = CaseReferenceBatch
+		item.BatchID = item.ID
+		item.FinishedAt, err = optionalRFC3339(finishedAt)
+		if err != nil {
+			return nil, fmt.Errorf("parse case batch source time: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate case batch source options: %w", err)
+	}
+	return items, nil
+}
+
+func (s *Service) listCaseAlertSourceOptions(
+	ctx context.Context,
+	pattern string,
+	titlePattern string,
+	from time.Time,
+	to time.Time,
+	limit int,
+) ([]CaseSourceOption, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT a.id, a.rule_version, COALESCE(r.name, ''), a.severity, a.state,
+	a.account_id, a.peer_type, a.peer_id, a.peer_title, a.message_id, a.created_at
+FROM monitor_alerts a
+LEFT JOIN monitor_rules r ON r.id = a.rule_id
+WHERE a.created_at >= ? AND a.created_at <= ?
+	AND (
+		CAST(a.id AS TEXT) LIKE ? ESCAPE '!'
+		OR a.peer_title LIKE ? ESCAPE '!'
+	)
+ORDER BY a.created_at DESC, a.id DESC
+LIMIT ?`,
+		from.Format(time.RFC3339Nano),
+		to.Format(time.RFC3339Nano),
+		pattern,
+		titlePattern,
+		limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list case alert source options: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	items := make([]CaseSourceOption, 0, limit)
+	for rows.Next() {
+		var (
+			item      CaseSourceOption
+			alertID   int64
+			createdAt string
+		)
+		if err := rows.Scan(
+			&alertID,
+			&item.Version,
+			&item.RuleName,
+			&item.Severity,
+			&item.Status,
+			&item.AccountID,
+			&item.PeerType,
+			&item.PeerID,
+			&item.PeerTitle,
+			&item.MessageID,
+			&createdAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan case alert source option: %w", err)
+		}
+		item.ID = strconv.FormatInt(alertID, 10)
+		item.Kind = CaseReferenceAlert
+		item.CreatedAt, err = optionalRFC3339(createdAt)
+		if err != nil {
+			return nil, fmt.Errorf("parse case alert source time: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate case alert source options: %w", err)
+	}
+	return items, nil
+}
+
+func normalizeCaseSourceWindow(
+	from time.Time,
+	to time.Time,
+	now time.Time,
+) (time.Time, time.Time, error) {
+	now = now.UTC()
+	if to.IsZero() {
+		to = now
+	} else {
+		to = to.UTC()
+	}
+	if from.IsZero() {
+		from = to.Add(-caseSourceDefaultWindow)
+	} else {
+		from = from.UTC()
+	}
+	if from.After(to) {
+		return time.Time{}, time.Time{}, fmt.Errorf(
+			"%w: source time window must begin before it ends",
+			ErrCaseInvalid,
+		)
+	}
+	if to.Sub(from) > caseSourceMaximumWindow {
+		return time.Time{}, time.Time{}, fmt.Errorf(
+			"%w: source time window cannot exceed 90 days",
+			ErrCaseInvalid,
+		)
+	}
+	return from, to, nil
 }
 
 func (s *Service) CreateCase(ctx context.Context, input CaseCreateInput) (Case, error) {

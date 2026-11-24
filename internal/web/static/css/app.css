@@ -2635,6 +2635,85 @@ a {
   border-top: 1px solid var(--border);
 }
 
+.case-source-query {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.case-source-query input {
+  width: 100%;
+  min-height: 38px;
+  border: 0;
+  background: transparent;
+}
+
+.case-source-results {
+  display: grid;
+  gap: 6px;
+  max-height: 240px;
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.case-source-option {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.case-source-option:hover,
+.case-source-option:focus-visible {
+  background: var(--surface-muted);
+}
+
+.case-source-option strong {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+
+.case-source-option small {
+  color: var(--text-secondary);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.case-source-selected {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+}
+
+.case-source-selected span {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.case-source-selected strong {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .case-source-chain-summary {
   display: flex;
   align-items: center;

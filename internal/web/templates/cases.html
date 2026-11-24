@@ -131,7 +131,7 @@
 
 <dialog class="account-dialog business-dialog case-create-dialog" id="case-create-dialog"
   aria-labelledby="case-create-title">
-  <form class="dialog-card" data-case-create-form>
+  <form class="dialog-card" data-case-create-form data-dirty-scope>
     <header class="dialog-header">
       <div>
         <p class="eyebrow">调查空间</p>
@@ -143,15 +143,15 @@
     </header>
     <label class="field">
       <span>案件标题</span>
-      <input name="title" type="text" maxlength="160" required autocomplete="off">
+      <input name="title" type="text" maxlength="160" required autocomplete="off" data-dirty-control>
     </label>
     <label class="field">
       <span>负责人</span>
-      <input name="owner" type="text" maxlength="120" autocomplete="off" placeholder="留空表示暂未分派">
+      <input name="owner" type="text" maxlength="120" autocomplete="off" placeholder="留空表示暂未分派" data-dirty-control>
     </label>
     <label class="field">
       <span>案件摘要</span>
-      <textarea name="summary" rows="5" maxlength="4000"
+      <textarea name="summary" rows="5" maxlength="4000" data-dirty-control
         placeholder="记录调查目标、范围与当前假设，不粘贴不必要的敏感内容"></textarea>
     </label>
     <p class="form-notice" data-case-create-notice hidden></p>
@@ -164,7 +164,7 @@
 
 <dialog class="account-dialog business-dialog" id="case-edit-dialog"
   aria-labelledby="case-edit-title">
-  <form class="dialog-card" data-case-edit-form>
+  <form class="dialog-card" data-case-edit-form data-dirty-scope>
     <header class="dialog-header">
       <div>
         <p class="eyebrow">案件概览</p>
@@ -174,18 +174,18 @@
         <span class="icon icon-x" aria-hidden="true"></span>
       </button>
     </header>
-    <input name="expected_version" type="hidden">
+    <input name="expected_version" type="hidden" data-dirty-control>
     <label class="field">
       <span>案件标题</span>
-      <input name="title" type="text" maxlength="160" required autocomplete="off">
+      <input name="title" type="text" maxlength="160" required autocomplete="off" data-dirty-control>
     </label>
     <label class="field">
       <span>负责人</span>
-      <input name="owner" type="text" maxlength="120" autocomplete="off">
+      <input name="owner" type="text" maxlength="120" autocomplete="off" data-dirty-control>
     </label>
     <label class="field">
       <span>案件状态</span>
-      <select name="status">
+      <select name="status" data-dirty-control>
         <option value="open">进行中</option>
         <option value="closed">已关闭</option>
         <option value="archived">已归档</option>
@@ -193,11 +193,11 @@
     </label>
     <label class="field">
       <span>案件摘要</span>
-      <textarea name="summary" rows="5" maxlength="4000"></textarea>
+      <textarea name="summary" rows="5" maxlength="4000" data-dirty-control></textarea>
     </label>
     <label class="field">
       <span>本次修改说明</span>
-      <textarea name="note" rows="2" maxlength="1000"
+      <textarea name="note" rows="2" maxlength="1000" data-dirty-control
         placeholder="可选，写入案件时间线"></textarea>
     </label>
     <p class="form-notice" data-case-edit-notice hidden></p>
@@ -210,7 +210,7 @@
 
 <dialog class="account-dialog business-dialog" id="case-event-dialog"
   aria-labelledby="case-event-title">
-  <form class="dialog-card" data-case-event-form>
+  <form class="dialog-card" data-case-event-form data-dirty-scope>
     <header class="dialog-header">
       <div>
         <p class="eyebrow">追加记录</p>
@@ -222,14 +222,14 @@
     </header>
     <label class="field">
       <span>记录类型</span>
-      <select name="action">
+      <select name="action" data-dirty-control>
         <option value="noted">调查备注</option>
         <option value="conclusion">人工结论</option>
       </select>
     </label>
     <label class="field">
       <span>记录内容</span>
-      <textarea name="note" rows="6" maxlength="4000" required
+      <textarea name="note" rows="6" maxlength="4000" required data-dirty-control
         placeholder="记录核查过程、判断依据或人工结论"></textarea>
     </label>
     <p class="form-notice" data-case-event-notice hidden></p>
@@ -242,7 +242,7 @@
 
 <dialog class="account-dialog business-dialog" id="case-reference-dialog"
   aria-labelledby="case-reference-title">
-  <form class="dialog-card" data-case-reference-form>
+  <form class="dialog-card" data-case-reference-form data-dirty-scope>
     <header class="dialog-header">
       <div>
         <p class="eyebrow">证据来源</p>
@@ -254,27 +254,48 @@
     </header>
     <label class="field">
       <span>来源类型</span>
-      <select name="kind" data-case-reference-kind>
+      <select name="kind" data-case-reference-kind data-dirty-control>
         <option value="evidence">证据事件</option>
         <option value="batch">采集批次</option>
         <option value="alert">监控告警</option>
       </select>
     </label>
+    <div class="field" data-case-source-picker>
+      <span>搜索来源</span>
+      <label class="inline-filter case-source-query">
+        <span class="icon icon-search" aria-hidden="true"></span>
+        <input type="search" data-case-source-query maxlength="120" autocomplete="off"
+          placeholder="输入来源 ID 前缀或会话名称">
+      </label>
+      <div class="case-source-results" data-case-source-results role="listbox"
+        aria-label="来源候选" hidden></div>
+      <small class="field-hint" data-case-source-hint>
+        默认查询最近 7 天，最多返回 50 条定位元数据。
+      </small>
+    </div>
+    <div class="case-source-selected" data-case-source-selected hidden>
+      <span>已选来源</span>
+      <strong data-case-source-selected-copy></strong>
+      <button class="text-button" type="button" data-case-source-clear>清除</button>
+    </div>
     <label class="field" data-case-reference-field="evidence">
-      <span>证据事件 ID</span>
-      <input name="evidence_event_id" type="text" maxlength="160" autocomplete="off">
+      <span>证据事件 ID（手工兜底）</span>
+      <input name="evidence_event_id" type="text" maxlength="160" autocomplete="off" data-dirty-control
+        placeholder="选择候选后会自动填写">
     </label>
     <label class="field" data-case-reference-field="batch" hidden>
-      <span>采集批次 ID</span>
-      <input name="batch_id" type="text" maxlength="160" autocomplete="off">
+      <span>采集批次 ID（手工兜底）</span>
+      <input name="batch_id" type="text" maxlength="160" autocomplete="off" data-dirty-control
+        placeholder="选择候选后会自动填写">
     </label>
     <label class="field" data-case-reference-field="alert" hidden>
-      <span>告警 ID</span>
-      <input name="alert_id" type="text" inputmode="numeric" autocomplete="off">
+      <span>告警 ID（手工兜底）</span>
+      <input name="alert_id" type="text" inputmode="numeric" autocomplete="off" data-dirty-control
+        placeholder="选择候选后会自动填写">
     </label>
     <label class="field">
       <span>引用说明</span>
-      <input name="label" type="text" maxlength="200" autocomplete="off"
+      <input name="label" type="text" maxlength="200" autocomplete="off" data-dirty-control
         placeholder="可选，说明该来源与案件判断的关系">
     </label>
     <p class="form-notice" data-case-reference-notice hidden></p>
