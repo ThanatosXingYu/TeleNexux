@@ -343,6 +343,26 @@ func TestBusinessMonitorOverviewCountsQueuedDeliveries(t *testing.T) {
 	if strings.Contains(body, `failedDeliveries > 0 ? "red" : "green"`) {
 		t.Error("queued deliveries must not be shown with a healthy notification tone")
 	}
+	if !strings.Contains(body, `metric.setAttribute(`) ||
+		!strings.Contains(body, `"aria-label",`) {
+		t.Error("delivery metric must expose a readable status label")
+	}
+	targetStart := strings.Index(script, "    const renderHealth = (targets) => {")
+	targetEnd := strings.Index(script[targetStart:], "\n    const renderOverviewState =")
+	if targetStart < 0 || targetEnd <= 0 {
+		t.Fatal("renderHealth helper is missing")
+	}
+	targetBody := script[targetStart : targetStart+targetEnd]
+	for _, behavior := range []string{
+		"metrics[4].dataset.tone = delayTone;",
+		"maxDelay >= 3600",
+		"maxDelay >= 300",
+		`metric.setAttribute("aria-label", labels[index]);`,
+	} {
+		if !strings.Contains(targetBody, behavior) {
+			t.Errorf("monitor target overview missing delay-tone behavior %q", behavior)
+		}
+	}
 
 	testScript := `
 const assert = require("node:assert/strict");

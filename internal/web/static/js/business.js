@@ -1677,6 +1677,26 @@
           : backlogCount > 0
             ? "orange"
             : "green";
+        const delayTone = !targets.length
+          ? "neutral"
+          : maxDelay >= 3600
+            ? "red"
+            : maxDelay >= 300
+              ? "orange"
+              : "green";
+        metrics[4].dataset.tone = delayTone;
+        const labels = [
+          `需关注目标 ${attentionCount} 个`,
+          `FloodWait ${floodCount} 个`,
+          `积压目标 ${backlogCount} 个`,
+          "",
+          `最长采集延迟 ${formatDuration(maxDelay)}`,
+        ];
+        metrics.forEach((metric, index) => {
+          if (labels[index]) {
+            metric.setAttribute("aria-label", labels[index]);
+          }
+        });
       }
     };
 
@@ -1699,7 +1719,8 @@
       );
       const deliveryMetric = document.querySelector("[data-monitor-overview-delivery]");
       if (deliveryMetric) {
-        deliveryMetric.closest(".monitor-health-metric").dataset.tone =
+        const metric = deliveryMetric.closest(".monitor-health-metric");
+        metric.dataset.tone =
           !center?.summary
             ? "orange"
             : failedDeliveries > 0
@@ -1707,6 +1728,12 @@
               : queuedDeliveries > 0
                 ? "orange"
                 : "green";
+        metric.setAttribute(
+          "aria-label",
+          center?.summary
+            ? `通知投递失败 ${failedDeliveries} 条，等待投递 ${queuedDeliveries} 条`
+            : "通知投递状态不可用",
+        );
       }
       const unavailable = !targetItems || !status || !center?.summary;
       const notEnabled = !unavailable && targetItems.length === 0;
