@@ -957,17 +957,20 @@
       const targetFailures = targetItems
         ? targetItems.filter((item) => Number(item.consecutive_failures) > 0).length
         : 0;
+      const collectionIssues = flood > 0 || backlog > 0 || targetFailures > 0;
       const collectionTone = !targetItems
         ? "badge-neutral"
-        : flood > 0 || backlog > 0 || targetFailures > 0 ? "badge-orange" : "badge-green";
+        : collectionIssues ? "badge-orange" : targetItems.length ? "badge-green" : "badge-neutral";
       setPosture(
         "[data-dashboard-posture-collection-state]",
         targetItems
-          ? (flood > 0 || backlog > 0 || targetFailures > 0 ? "需关注" : "正常")
+          ? collectionIssues ? "需关注" : targetItems.length ? "正常" : "未启用"
           : "不可用",
         collectionTone,
         targetItems
-          ? `${targetItems.length} 个采集目标 · ${backlog} 个积压 · ${flood} 个限流 · ${targetFailures} 个失败`
+          ? targetItems.length
+            ? `${targetItems.length} 个采集目标 · ${backlog} 个积压 · ${flood} 个限流 · ${targetFailures} 个失败`
+            : "尚未启用采集目标；请先创建监控规则并完成首次采集。"
           : "采集目标接口暂时不可用。",
       );
 

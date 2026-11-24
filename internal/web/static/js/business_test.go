@@ -365,6 +365,30 @@ assert.equal(notEnabled, true);
 	}
 }
 
+func TestBusinessDashboardCollectionDistinguishesEmptyTargets(t *testing.T) {
+	content, err := os.ReadFile("business.js")
+	if err != nil {
+		t.Fatalf("read business.js: %v", err)
+	}
+	script := string(content)
+	start := strings.Index(script, "    const renderPosture = (accountHealth, targets, center, searchHealth) => {")
+	end := strings.Index(script[start:], "\n    const renderQueue = (accountHealth, targets, center) => {")
+	if start < 0 || end <= 0 {
+		t.Fatal("dashboard posture helper is missing")
+	}
+	body := script[start : start+end]
+	for _, behavior := range []string{
+		"const collectionIssues = flood > 0 || backlog > 0 || targetFailures > 0;",
+		": collectionIssues ? \"badge-orange\" : targetItems.length ? \"badge-green\" : \"badge-neutral\";",
+		"? collectionIssues ? \"需关注\" : targetItems.length ? \"正常\" : \"未启用\"",
+		"尚未启用采集目标；请先创建监控规则并完成首次采集。",
+	} {
+		if !strings.Contains(body, behavior) {
+			t.Errorf("dashboard collection state missing %q", behavior)
+		}
+	}
+}
+
 func TestGlobalNotificationFailureClearsStaleSummary(t *testing.T) {
 	content, err := os.ReadFile("business.js")
 	if err != nil {
