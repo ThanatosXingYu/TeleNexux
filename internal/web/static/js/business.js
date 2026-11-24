@@ -3987,7 +3987,17 @@
     let loading = false;
     let requestID = 0;
     let sourceRequestID = 0;
+    let clueRequestID = 0;
     let sourceTimer = 0;
+    const caseClues = {
+      accountIDs: new Set(),
+      caseID: 0,
+      items: [],
+      note: "",
+      loaded: false,
+      loading: false,
+      error: "",
+    };
     const createDirty = createForm
       ? window.TeleNexusDirty?.register(createForm)
       : null;
@@ -4175,6 +4185,49 @@
       }));
       timeline?.toggleAttribute("hidden", events.length === 0);
       timelineEmpty?.toggleAttribute("hidden", events.length > 0);
+    };
+
+    const renderConclusions = (events) => {
+      const container = document.querySelector("[data-case-conclusion-list]");
+      const emptyState = document.querySelector("[data-case-conclusion-empty]");
+      const conclusions = events
+        .filter((event) => event.action === "conclusion")
+        .sort((left, right) => Number(right.sequence) - Number(left.sequence));
+      const [latest, ...previous] = conclusions;
+      const items = [];
+      if (latest) {
+        const current = element("article", "case-conclusion-current");
+        current.append(
+          element("span", "badge badge-green", "当前人工结论"),
+          element("p", "case-conclusion-copy", latest.note || "结论内容为空。"),
+          element(
+            "small",
+            "case-conclusion-meta",
+            `操作人：${latest.actor || "未知"} · ${formatDate(latest.created_at)} · 事件 #${latest.sequence}`,
+          ),
+        );
+        items.push(current);
+      }
+      if (previous.length) {
+        const history = element("div", "case-conclusion-history");
+        history.append(element("h4", "", "历史结论"));
+        previous.forEach((event) => {
+          const item = element("article", "case-conclusion-item");
+          item.append(
+            element("p", "case-conclusion-copy", event.note || "结论内容为空。"),
+            element(
+              "small",
+              "case-conclusion-meta",
+              `操作人：${event.actor || "未知"} · ${formatDate(event.created_at)} · 事件 #${event.sequence}`,
+            ),
+          );
+          history.append(item);
+        });
+        items.push(history);
+      }
+      container?.replaceChildren(...items);
+      container?.toggleAttribute("hidden", items.length === 0);
+      emptyState?.toggleAttribute("hidden", items.length > 0);
     };
 
     const sourceDescription = (reference) => {
@@ -4526,6 +4579,202 @@
       referencesEmpty?.toggleAttribute("hidden", references.length > 0);
     };
 
+    const caseAccountIDs = (references) => new Set(
+      references
+        .map((reference) => Number(reference.account_id))
+        .filter((accountID) => accountID > 0),
+    );
+
+    const clueSource = (source) => {
+      const row = element("div", "case-clue-source");
+      const copy = element("span", "case-clue-source-copy");
+      copy.append(
+        element(
+          "strong",
+          "",
+          `${source.peer_title || peerLabels[source.peer_type] || "会话"} · 账号 ${source.account_id}`,
+        ),
+        element("small", "", `${source.sender || "未知发送者"} · ${formatDate(source.sent_at)}`),
+      );
+      if (source.text_preview) {
+        copy.append(element("p", "", source.text_preview));
+      }
+      row.append(copy);
+      if (
+        Number(source.account_id) > 0 &&
+        Number(source.peer_id) > 0 &&
+        Number(source.message_id) > 0
+      ) {
+        const query = new URLSearchParams({
+          chat: `${source.peer_type || "user"}:${source.peer_id}`,
+          message: String(source.message_id),
+          from: "/cases",
+        });
+        const locate = element("a", "text-button", "定位原消息");
+        locate.href = `/accounts/${encodeURIComponent(source.account_id)}/web?${query}`;
+        row.append(locate);
+      }
+      return row;
+    };
+
+    const renderClues = () => {
+      const container = document.querySelector("[data-case-clue-list]");
+      const emptyState = document.querySelector("[data-case-clue-empty]");
+      const errorState = document.querySelector("[data-case-clues-error]");
+      const note = document.querySelector("[data-case-clue-note]");
+      const refresh = document.querySelector("[data-case-clues-refresh]");
+      const groups = caseClues.items.filter((group) => (
+        (Array.isArray(group.sources) ? group.sources : [])
+          .some((source) => caseClues.accountIDs.has(Number(source.account_id)))
+      ));
+      if (note) {
+        note.textContent = caseClues.note ||
+          "关联结果仅用于发现线索，不代表账号属于同一自然人或组织；需结合原始消息人工核验。";
+      }
+      if (refresh) {
+        refresh.disabled = caseClues.loading || !selectedCase;
+        refresh.toggleAttribute("aria-busy", caseClues.loading);
+      }
+      if (!caseClues.accountIDs.size && !caseClues.loading) {
+        showNotice(errorState);
+        container?.replaceChildren();
+        container?.setAttribute("hidden", "");
+        emptyState?.removeAttribute("hidden");
+        if (emptyState) {
+          const heading = emptyState.querySelector("h3");
+          const copy = emptyState.querySelector("p");
+          if (heading) {
+            heading.textContent = "案件还没有可分析的账号来源";
+          }
+          if (copy) {
+            copy.textContent = "添加带账号的证据或告警引用后，再刷新相关线索。";
+          }
+        }
+        return;
+      }
+      container?.replaceChildren(...groups.map((group) => {
+        const details = correlationTypeDetails[group.type] || {
+          label: group.type || "关联线索",
+          icon: "activity",
+        };
+        const card = element("article", "case-clue-item");
+        const heading = element("div", "case-clue-heading");
+        const icon = element("span", "business-row-icon");
+        icon.append(element("span", `icon icon-${details.icon}`));
+        const copy = element("span", "case-clue-copy");
+        copy.append(
+          element("strong", "", group.match || details.label),
+          element(
+            "small",
+            "",
+            `${details.label}${group.network_label ? ` · ${group.network_label}` : ""} · ${Number(group.account_count) || 0} 个账号 · ${Number(group.source_count) || 0} 条来源`,
+          ),
+          element("p", "", group.confidence_reason || "请结合原始消息人工核验。"),
+        );
+        const currentStatus = group.disposition?.status || "pending";
+        heading.append(
+          icon,
+          copy,
+          element(
+            "span",
+            Number(group.confidence) >= 0.7 ? "badge badge-blue" : "badge badge-neutral",
+            `${group.confidence_label || "低"}置信度 · ${correlationStatusLabels[currentStatus] || currentStatus}`,
+          ),
+        );
+        const sources = element("div", "case-clue-sources");
+        (Array.isArray(group.sources) ? group.sources : []).forEach((source) => {
+          sources.append(clueSource(source));
+        });
+        if (group.sources_truncated) {
+          sources.append(createEmptyCopy("来源较多，仅显示部分记录；完整线索仍需在关联分析页复核。"));
+        }
+        card.append(heading, sources);
+        return card;
+      }));
+      container?.toggleAttribute("hidden", groups.length === 0);
+      emptyState?.toggleAttribute("hidden", groups.length > 0);
+      if (emptyState && groups.length === 0) {
+        const heading = emptyState.querySelector("h3");
+        const copy = emptyState.querySelector("p");
+        if (heading) {
+          heading.textContent = "当前范围内没有相关线索";
+        }
+        if (copy) {
+          copy.textContent = "这可能代表没有发现线索，也可能表示所选时间范围内样例不足；请结合证据完整性判断。";
+        }
+      }
+      if (caseClues.error) {
+        showNotice(errorState, caseClues.error, true);
+      } else if (groups.length && caseClues.loading) {
+        showNotice(errorState, "正在刷新相关线索，当前展示上次读取结果。");
+      } else {
+        showNotice(errorState);
+      }
+    };
+
+    const loadClues = async (caseID, force = false) => {
+      if (!caseID) {
+        return;
+      }
+      if (!force && caseClues.caseID === Number(caseID) && caseClues.loaded) {
+        renderClues();
+        return;
+      }
+      if (!caseClues.accountIDs.size) {
+        caseClues.caseID = Number(caseID);
+        caseClues.items = [];
+        caseClues.note = "";
+        caseClues.loaded = true;
+        caseClues.error = "";
+        renderClues();
+        return;
+      }
+      const currentRequest = ++clueRequestID;
+      caseClues.loading = true;
+      caseClues.error = "";
+      renderClues();
+      try {
+        const payload = await api("/api/v1/correlations?days=30&limit=50");
+        if (
+          currentRequest !== clueRequestID ||
+          !selectedCase ||
+          Number(selectedCase.id) !== Number(caseID)
+        ) {
+          return;
+        }
+        caseClues.caseID = Number(caseID);
+        caseClues.items = Array.isArray(payload?.groups) ? payload.groups : [];
+        caseClues.note = typeof payload?.governing_note === "string"
+          ? payload.governing_note
+          : "";
+        if (caseClues.items.length === 0 && caseClues.accountIDs.size > 0) {
+          caseClues.note = [
+            caseClues.note,
+            "如怀疑存在遗漏，请到关联分析页以更长范围复核，并先确认采集完整性。",
+          ].filter(Boolean).join(" ");
+        }
+        caseClues.loaded = true;
+        caseClues.error = "";
+      } catch (requestError) {
+        if (currentRequest !== clueRequestID) {
+          return;
+        }
+        if (caseClues.caseID !== Number(caseID)) {
+          caseClues.items = [];
+          caseClues.note = "";
+          caseClues.loaded = false;
+        }
+        caseClues.error = caseClues.loaded
+          ? `相关线索刷新失败，当前仍展示上次读取结果：${requestError.message}`
+          : `相关线索暂时无法读取：${requestError.message}`;
+      } finally {
+        if (currentRequest === clueRequestID) {
+          caseClues.loading = false;
+          renderClues();
+        }
+      }
+    };
+
     const renderDetail = () => {
       detailEmpty?.toggleAttribute("hidden", Boolean(selectedDetail));
       detailBody?.toggleAttribute("hidden", !selectedDetail);
@@ -4552,8 +4801,11 @@
       setText("[data-case-updated-at]", formatDate(item.updated_at));
       setText("[data-case-reference-count]", Number(item.reference_count ?? references.length) || 0);
       setText("[data-case-event-count]", Number(item.event_count ?? events.length) || 0);
+      caseClues.accountIDs = caseAccountIDs(references);
       renderReferences(references, sourceChains);
       renderTimeline(events);
+      renderConclusions(events);
+      renderClues();
     };
 
     const setTab = (name) => {
@@ -4578,6 +4830,7 @@
         selectedCase = detail?.case || selectedCase;
         renderDetail();
         renderCaseList();
+        await loadClues(caseID);
       } catch (requestError) {
         showNotice(error, `读取案件详情失败：${requestError.message}`, true);
         if (selectedCase && Number(selectedCase.id) === Number(caseID)) {
@@ -4593,9 +4846,15 @@
       }
       selectedCase = found;
       selectedDetail = null;
+      caseClues.caseID = 0;
+      caseClues.items = [];
+      caseClues.note = "";
+      caseClues.loaded = false;
+      caseClues.error = "";
+      caseClues.accountIDs = new Set();
       setTab("overview");
       renderCaseList();
-      renderDetailEmpty("正在读取案件详情", "正在加载概览、证据引用和调查时间线。");
+      renderDetailEmpty("正在读取案件详情", "正在加载概览、证据引用、时间线和人工结论。");
       showNotice(error);
       await loadCase(caseID);
     };
@@ -4670,11 +4929,15 @@
       editDirty?.setActive(true);
       editDialog?.showModal();
     };
-    const openEvent = () => {
+    const openEvent = (action = "noted") => {
       if (!selectedCase || !canWrite()) {
         return;
       }
       eventForm?.reset();
+      const actionField = eventForm?.elements.namedItem("action");
+      if (actionField) {
+        actionField.value = action;
+      }
       showNotice(eventNotice);
       eventDirty?.setActive(false);
       eventDirty?.markClean();
@@ -4834,7 +5097,15 @@
       });
     });
     document.querySelector("[data-case-edit]")?.addEventListener("click", openEdit);
-    document.querySelector("[data-case-event-open]")?.addEventListener("click", openEvent);
+    document.querySelector("[data-case-event-open]")?.addEventListener("click", () => openEvent("noted"));
+    document.querySelector("[data-case-conclusion-open]")
+      ?.addEventListener("click", () => openEvent("conclusion"));
+    document.querySelector("[data-case-clues-refresh]")
+      ?.addEventListener("click", () => {
+        if (selectedCase) {
+          loadClues(selectedCase.id, true);
+        }
+      });
     document.querySelector("[data-case-reference-open]")?.addEventListener("click", openReference);
     referenceKind?.addEventListener("change", updateReferenceField);
     sourceQuery?.addEventListener("input", () => {
@@ -4967,7 +5238,7 @@
         closeDialog(eventDialog);
         showToast("调查记录已追加");
         await load();
-        setTab("timeline");
+        setTab(String(data.get("action") || "noted") === "conclusion" ? "conclusions" : "timeline");
       } catch (requestError) {
         showMutationError(eventNotice, requestError);
       } finally {

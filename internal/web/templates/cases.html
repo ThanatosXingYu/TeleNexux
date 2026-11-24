@@ -70,6 +70,12 @@
         <button id="case-tab-timeline" class="case-tab" type="button" role="tab"
           aria-selected="false" aria-controls="case-panel-timeline" tabindex="-1"
           data-case-tab="timeline">时间线</button>
+        <button id="case-tab-clues" class="case-tab" type="button" role="tab"
+          aria-selected="false" aria-controls="case-panel-clues" tabindex="-1"
+          data-case-tab="clues">相关线索</button>
+        <button id="case-tab-conclusions" class="case-tab" type="button" role="tab"
+          aria-selected="false" aria-controls="case-panel-conclusions" tabindex="-1"
+          data-case-tab="conclusions">人工结论</button>
       </div>
 
       <section id="case-panel-overview" class="case-panel" role="tabpanel"
@@ -123,6 +129,44 @@
         <div class="empty-state compact" data-case-timeline-empty hidden>
           <h3>还没有调查记录</h3>
           <p>添加人工备注或结论后，会按时间顺序追加到这里。</p>
+        </div>
+      </section>
+
+      <section id="case-panel-clues" class="case-panel" role="tabpanel"
+        aria-labelledby="case-tab-clues" data-case-panel="clues" hidden>
+        <div class="case-section-heading">
+          <div>
+            <h3>相关线索</h3>
+            <p>仅汇总与案件引用账号有交集的跨账号线索，全部来源保持可追溯。</p>
+          </div>
+          <button class="button button-secondary button-compact" type="button"
+            data-case-clues-refresh>刷新线索</button>
+        </div>
+        <p class="form-notice form-notice-error" data-case-clues-error hidden></p>
+        <p class="case-clue-note" data-case-clue-note>
+          关联结果仅用于发现线索，不代表账号属于同一自然人或组织；需结合原始消息人工核验。
+        </p>
+        <div class="case-clue-list" data-case-clue-list></div>
+        <div class="empty-state compact" data-case-clue-empty hidden>
+          <h3>还没有相关线索</h3>
+          <p>先添加带账号的证据或告警引用，再分析跨账号链接、文本、发送者或链上地址线索。</p>
+        </div>
+      </section>
+
+      <section id="case-panel-conclusions" class="case-panel" role="tabpanel"
+        aria-labelledby="case-tab-conclusions" data-case-panel="conclusions" hidden>
+        <div class="case-section-heading">
+          <div>
+            <h3>人工结论</h3>
+            <p>结论以追加事件保存，最新判断单独展示，历史结论不会被覆盖。</p>
+          </div>
+          <button class="button button-secondary button-compact" type="button"
+            data-case-conclusion-open data-case-write>记录结论</button>
+        </div>
+        <div class="case-conclusion-list" data-case-conclusion-list></div>
+        <div class="empty-state compact" data-case-conclusion-empty hidden>
+          <h3>还没有人工结论</h3>
+          <p>核查证据和线索后，记录判断依据与最终结论；原始证据仍保留在来源链中。</p>
         </div>
       </section>
     </div>

@@ -2960,6 +2960,151 @@ a {
   overflow-wrap: anywhere;
 }
 
+.case-clue-note {
+  margin: 12px 0 0;
+  padding: 9px 11px;
+  border-left: 3px solid var(--primary-3);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.case-clue-list,
+.case-conclusion-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.case-clue-item {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-muted);
+}
+
+.case-clue-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.case-clue-heading .badge {
+  flex: 0 0 auto;
+}
+
+.case-clue-copy {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 3px;
+  min-width: 0;
+}
+
+.case-clue-copy strong,
+.case-clue-copy small,
+.case-clue-copy p,
+.case-clue-source-copy strong,
+.case-clue-source-copy small,
+.case-clue-source-copy p {
+  overflow-wrap: anywhere;
+}
+
+.case-clue-copy strong {
+  font-size: 13px;
+}
+
+.case-clue-copy small,
+.case-clue-source-copy small {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.case-clue-copy p,
+.case-clue-source-copy p {
+  margin: 3px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.case-clue-sources {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+}
+
+.case-clue-source {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.case-clue-source-copy {
+  display: grid;
+  min-width: 0;
+}
+
+.case-clue-source .text-button {
+  flex: 0 0 auto;
+}
+
+.case-conclusion-current,
+.case-conclusion-history {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-muted);
+}
+
+.case-conclusion-current {
+  border-color: rgba(82, 196, 26, 0.4);
+  background: rgba(82, 196, 26, 0.06);
+}
+
+.case-conclusion-current > .badge {
+  margin-bottom: 8px;
+}
+
+.case-conclusion-history h4,
+.case-conclusion-item h4 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.case-conclusion-item {
+  padding: 9px 0;
+  border-top: 1px solid var(--border);
+}
+
+.case-conclusion-item:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.case-conclusion-copy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.case-conclusion-meta {
+  display: block;
+  margin-top: 7px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
 .case-remove-reference {
   color: #cf1322;
 }
@@ -3012,9 +3157,15 @@ a {
   .case-section-heading,
   .case-reference-footer,
   .case-timeline-heading,
+  .case-clue-heading,
+  .case-clue-source,
   .case-source-node-heading {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .case-clue-heading .badge {
+    margin-left: 46px;
   }
 
   .case-reference-heading {
