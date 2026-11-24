@@ -32,6 +32,7 @@ type AccountCapabilities struct {
 	Realtime      AccountCapability `json:"realtime"`
 	Proxy         AccountCapability `json:"proxy"`
 	Collection    AccountCapability `json:"collection"`
+	LastSuccess   AccountCapability `json:"last_collection_success"`
 	Indexing      AccountCapability `json:"indexing"`
 	Notifications AccountCapability `json:"notifications"`
 	SearchIndex   AccountCapability `json:"search_index"`
@@ -382,6 +383,7 @@ func buildAccountHealth(
 			Realtime:      accountRealtimeHealth(item, listener),
 			Proxy:         accountProxyHealth(item),
 			Collection:    accountCollectionCapability(collection),
+			LastSuccess:   accountCollectionSuccessCapability(collection),
 			Indexing:      accountSearchIndexCapability(search),
 			Notifications: accountNotificationCapability(notifications),
 			SearchIndex:   search,
@@ -519,7 +521,6 @@ func accountCollectionCapability(collection accountCollectionHealth) AccountCapa
 			Reason: "没有启用的采集目标",
 		}
 	}
-	checkedAt := parseCapabilityTime(collection.lastSuccess)
 	reason := fmt.Sprintf("%d 个采集目标均可推进 checkpoint", collection.targetCount)
 	status := AccountCapabilityHealthy
 	if collection.failedTargets > 0 {
@@ -551,7 +552,40 @@ func accountCollectionCapability(collection accountCollectionHealth) AccountCapa
 			collection.targetCount,
 		)
 	}
-	return AccountCapability{Status: status, Reason: reason, CheckedAt: checkedAt}
+	return AccountCapability{Status: status, Reason: reason}
+}
+
+func accountCollectionSuccessCapability(collection accountCollectionHealth) AccountCapability {
+	if !collection.hasTarget {
+		return AccountCapability{
+			Status: AccountCapabilityNotApplicable,
+			Reason: "没有启用的采集目标",
+		}
+	}
+	checkedAt := parseCapabilityTime(collection.lastSuccess)
+	switch {
+	case checkedAt == nil:
+		return AccountCapability{
+			Status: AccountCapabilityDegraded,
+			Reason: "所有采集目标尚无成功记录",
+		}
+	case collection.neverSucceeded > 0:
+		return AccountCapability{
+			Status: AccountCapabilityDegraded,
+			Reason: fmt.Sprintf(
+				"%d / %d 个采集目标尚无成功记录；该时间仅来自已有成功的目标",
+				collection.neverSucceeded,
+				collection.targetCount,
+			),
+			CheckedAt: checkedAt,
+		}
+	default:
+		return AccountCapability{
+			Status:    AccountCapabilityHealthy,
+			Reason:    "所有采集目标均有成功记录",
+			CheckedAt: checkedAt,
+		}
+	}
 }
 
 func accountNotificationCapability(notification accountNotificationHealth) AccountCapability {

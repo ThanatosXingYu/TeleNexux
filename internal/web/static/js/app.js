@@ -308,7 +308,6 @@
       closeMobileSidebar();
     }
   });
-
   userTrigger?.addEventListener("click", (event) => {
     event.stopPropagation();
     if (!userDropdown) {
@@ -1063,6 +1062,7 @@
     ["realtime", "监听"],
     ["proxy", "代理"],
     ["collection", "采集"],
+    ["last_collection_success", "最近成功"],
     ["notifications", "通知"],
     ["search_index", "搜索索引"],
   ];
@@ -1143,7 +1143,7 @@
     capabilities.forEach(([key, capabilityLabel]) => {
       const item = document.createElement("div");
       item.className = "account-health-capability-item";
-      const checkedLabel = key === "collection" ? "最近成功" : "校验于";
+      const checkedLabel = key === "last_collection_success" ? "最近成功" : "校验于";
       item.append(
         element("span", "account-health-capability-label", capabilityLabel),
         createCapabilityCell(healthCapabilities[key], checkedLabel),

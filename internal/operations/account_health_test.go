@@ -103,9 +103,13 @@ INSERT INTO monitor_checkpoints (
 		t.Fatal("degraded collection should explain its cause")
 	}
 	if healthy.Capabilities.Collection.Reason != "1 / 2 个采集目标连续失败" ||
-		healthy.Capabilities.Collection.CheckedAt == nil ||
-		!healthy.Capabilities.Collection.CheckedAt.Equal(now.Add(-time.Minute)) {
+		healthy.Capabilities.Collection.CheckedAt != nil {
 		t.Fatalf("account 7 collection explanation = %+v", healthy.Capabilities.Collection)
+	}
+	if healthy.Capabilities.LastSuccess.Status != AccountCapabilityHealthy ||
+		healthy.Capabilities.LastSuccess.CheckedAt == nil ||
+		!healthy.Capabilities.LastSuccess.CheckedAt.Equal(now.Add(-time.Minute)) {
+		t.Fatalf("account 7 last collection success = %+v", healthy.Capabilities.LastSuccess)
 	}
 	offline := byID[8]
 	if offline.Conclusion != AccountHealthUncollectable ||
@@ -284,6 +288,32 @@ func TestAccountCollectionCapabilityReportsTargetCounts(t *testing.T) {
 				t.Fatalf("accountCollectionCapability() = %+v", capability)
 			}
 		})
+	}
+}
+
+func TestAccountCollectionSuccessDoesNotHideNeverSuccessfulTargets(t *testing.T) {
+	now := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
+	capability := accountCollectionSuccessCapability(accountCollectionHealth{
+		hasTarget:      true,
+		targetCount:    2,
+		neverSucceeded: 1,
+		lastSuccess:    now.Format(time.RFC3339Nano),
+	})
+	if capability.Status != AccountCapabilityDegraded ||
+		capability.Reason != "1 / 2 个采集目标尚无成功记录；该时间仅来自已有成功的目标" ||
+		capability.CheckedAt == nil ||
+		!capability.CheckedAt.Equal(now) {
+		t.Fatalf("accountCollectionSuccessCapability() = %+v", capability)
+	}
+
+	health := AccountHealth{
+		AccountID: 7,
+		Capabilities: AccountCapabilities{
+			LastSuccess: capability,
+		},
+	}
+	if health.Capabilities.LastSuccess.Status != AccountCapabilityDegraded {
+		t.Fatalf("health hid incomplete collection success = %+v", health)
 	}
 }
 
