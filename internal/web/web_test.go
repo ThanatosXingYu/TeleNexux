@@ -392,7 +392,7 @@ func TestSystemPageRendersEditableSettings(t *testing.T) {
 	body := recorder.Body.String()
 	for _, expected := range []string{
 		`data-settings-form`,
-		`<div class="settings-form" data-settings-form>`,
+		`<div class="settings-form" data-settings-form data-dirty-scope>`,
 		`type="button" data-settings-save`,
 		`name="app_env"`,
 		`name="log_level"`,

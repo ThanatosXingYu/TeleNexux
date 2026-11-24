@@ -71,6 +71,7 @@ func TestBusinessScriptUsesAuthenticatedAPIs(t *testing.T) {
 		`data-monitor-flood`,
 		`next_collection_at`,
 		`formatDuration`,
+		`collectionErrorCopy`,
 		`checkpoint_delay_seconds`,
 		`last_batch_fetched`,
 		`last_batch_status`,
@@ -209,10 +210,14 @@ func TestBusinessReportAndListenerStateCopy(t *testing.T) {
 	collectionStart := strings.Index(script, "  const collectionStateLabel = (state) => ({")
 	listenerStart := strings.Index(script, "  const listenerErrorCopy = (value) => {")
 	renderChartStart := strings.Index(script, "  const renderChart = (container, items, emptyMessage) => {")
-	if collectionStart < 0 || listenerStart <= collectionStart || renderChartStart <= listenerStart {
+	collectionErrorStart := strings.Index(script, "  const collectionErrorCopy = (value) => {")
+	if collectionStart < 0 || listenerStart <= collectionStart ||
+		collectionErrorStart <= listenerStart || renderChartStart <= collectionErrorStart {
 		t.Fatal("business state copy helpers are missing")
 	}
-	functions := script[collectionStart:listenerStart] + script[listenerStart:renderChartStart]
+	functions := script[collectionStart:listenerStart] +
+		script[listenerStart:collectionErrorStart] +
+		script[collectionErrorStart:renderChartStart]
 
 	testScript := `
 const assert = require("node:assert/strict");
@@ -239,6 +244,15 @@ assert.match(
   listenerErrorCopy("listener disconnected"),
   /连接暂时不可用.*自动重连/,
 );
+assert.match(
+  collectionErrorCopy("rpc error code 401: SESSION_REVOKED"),
+  /授权已失效.*重新登录/,
+);
+assert.match(collectionErrorCopy("rpc error 420: FLOOD_WAIT_17"), /限流.*退避重试/);
+assert.match(collectionErrorCopy("read tcp: connection reset"), /连接暂时不可用.*自动重试/);
+assert.match(collectionErrorCopy("checkpoint backlog"), /checkpoint.*待补采/);
+assert.equal(collectionErrorCopy("private diagnostic detail"), "采集失败，请查看批次时间线。");
+assert.equal(collectionErrorCopy(""), "");
 `
 	cmd := exec.Command("node", "-e", testScript)
 	output, err := cmd.CombinedOutput()

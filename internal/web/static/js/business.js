@@ -265,6 +265,48 @@
     return "实时监听遇到异常；轮询仍会补漏，请稍后查看监控健康状态。";
   };
 
+  const collectionErrorCopy = (value) => {
+    const message = String(value || "").trim();
+    if (!message) {
+      return "";
+    }
+    const normalized = message.toUpperCase();
+    if ([
+      "SESSION_REVOKED",
+      "SESSION_EXPIRED",
+      "SESSION_PASSWORD_NEEDED",
+      "AUTH_KEY_UNREGISTERED",
+      "AUTH_KEY_INVALID",
+      "AUTH_KEY_NOT_FOUND",
+      "AUTH_KEY_DUPLICATED",
+      "AUTH_BYTES_INVALID",
+      "USER_DEACTIVATED",
+    ].some((marker) => normalized.includes(marker))) {
+      return "授权已失效，采集需重新登录后恢复。";
+    }
+    if (normalized.includes("FLOOD_WAIT") || normalized.includes("RATE LIMITED")) {
+      return "Telegram 限流，采集将退避重试。";
+    }
+    if ([
+      "TIMEOUT",
+      "DEADLINE EXCEEDED",
+      "CONNECTION",
+      "NETWORK",
+      "EOF",
+      "UNREACHABLE",
+      "DISCONNECTED",
+    ].some((marker) => normalized.includes(marker))) {
+      return "连接暂时不可用，采集将自动重试。";
+    }
+    if (normalized.includes("BACKLOG") || normalized.includes("CHECKPOINT")) {
+      return "checkpoint 暂未推进，仍有历史消息待补采。";
+    }
+    if (normalized.includes("INDEX")) {
+      return "采集已完成，但消息索引需要检查。";
+    }
+    return "采集失败，请查看批次时间线。";
+  };
+
   const renderChart = (container, items, emptyMessage) => {
     if (!container) {
       return;
@@ -1040,7 +1082,7 @@
           } else if (Number(target.consecutive_failures) > 0) {
             items.push(queueItem(
               "采集连续失败",
-              `${target.peer_title || target.peer_id} · 账号 ${target.account_id} · ${target.last_error ? "采集遇到异常，请查看监控健康状态" : `${target.consecutive_failures} 次失败`}`,
+              `${target.peer_title || target.peer_id} · 账号 ${target.account_id} · ${target.last_error ? collectionErrorCopy(target.last_error) : `${target.consecutive_failures} 次失败`}`,
               "/monitor",
               "stat-orange",
               4,
@@ -1567,7 +1609,7 @@
         }
         appendCell(row, batch);
         appendCell(row, target.last_error
-          ? element("span", "badge badge-red", "采集遇到异常")
+          ? element("span", "badge badge-red", collectionErrorCopy(target.last_error))
           : "—");
         const actionCell = document.createElement("td");
         if (target.last_batch_id) {
@@ -1709,7 +1751,12 @@
             ? element("span", "badge badge-red", String(item.consecutive_failures))
             : element("span", "badge badge-blue", "0"),
         );
-        appendCell(row, item.last_error ? "账号采集遇到异常" : "—");
+        appendCell(
+          row,
+          item.last_error
+            ? element("span", "badge badge-red", collectionErrorCopy(item.last_error))
+            : "—",
+        );
         accountBody.append(row);
       });
       accountWrap?.toggleAttribute("hidden", accountStates.length === 0);
