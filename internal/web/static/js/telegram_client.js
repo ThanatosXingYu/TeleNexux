@@ -162,7 +162,11 @@
     profileRequest: 0,
     toastTimer: 0,
     messagesRequest: 0,
+    chatsRequest: 0,
     chatNavigationRequest: 0,
+    chatsLoading: false,
+    focusRefreshTimer: 0,
+    lastFocusRefreshAt: 0,
     pendingMessageTarget: 0,
     messagePivotAttempts: 0,
     dateFrame: 0,
@@ -2347,7 +2351,16 @@
       ? target.messageID
       : 0;
     state.messagePivotAttempts = 0;
-    await openChat(chat);
+    const targetAlreadyLoaded = Boolean(
+      state.selectedChat &&
+      state.selectedChatID === (chat.id || `${chat.type}:${chat.peer_id}`) &&
+      cachedMessagesFresh(state.messageCache.get(messageCacheKey(chat))),
+    );
+    if (targetAlreadyLoaded) {
+      selectChat(chat, {deferMessages: true, keepProfileOpen: true});
+    } else {
+      await openChat(chat);
+    }
     if (state.pendingMessageTarget && !highlightPendingMessage()) {
       requestMessagePivot(state.pendingMessageTarget);
     }
@@ -2355,27 +2368,35 @@
   };
 
   const loadChats = async (notify = false) => {
+    if (state.chatsLoading) {
+      return false;
+    }
     if (!accountAvailable() && state.account?.status !== "online") {
       const unavailable = state.account?.status === "error" && !state.account.refresh_deferred;
       if (unavailable) {
         markAccountUnavailable(
           state.account.status_reason || "该账号当前不可用，请重新登录后再查看会话",
         );
-        return;
+        return false;
       }
     }
     if (!accountVerified()) {
-      return;
+      return false;
     }
     if (!accountAvailable()) {
-      return;
+      return false;
     }
+    const requestID = ++state.chatsRequest;
+    state.chatsLoading = true;
     elements.chatsLoading?.removeAttribute("hidden");
     elements.chatsEmpty?.setAttribute("hidden", "");
     elements.refreshChats?.setAttribute("disabled", "");
     showNotice(elements.chatsError, "");
     try {
       const payload = await requestJSON(`/api/v1/accounts/${encodeURIComponent(accountID)}/chats?limit=100`);
+      if (requestID !== state.chatsRequest) {
+        return false;
+      }
       hideReloginAction();
       const incomingChats = Array.isArray(payload?.items) ? payload.items : [];
       const cachedByID = new Map(state.chats.map((chat) => [chat.id, chat]));
@@ -2399,17 +2420,21 @@
       if (notify) {
         showToast("会话已刷新");
       }
+      return true;
     } catch (error) {
+      if (requestID !== state.chatsRequest) {
+        return false;
+      }
       updateFolderCounts();
       if (isUnavailableAccountError(error)) {
         markAccountUnavailable(error.message);
-        return;
+        return false;
       }
       if (state.chats.length > 0) {
         renderChats();
         if (state.account?.refresh_deferred) {
           showToast("Telegram 暂时不可达，已保留缓存会话并在后台重试");
-          return;
+          return false;
         }
       }
       state.chats = [];
@@ -2419,7 +2444,11 @@
       elements.chatsEmpty?.setAttribute("hidden", "");
       showNotice(elements.chatsError, error.message);
       showToast(error.message);
+      return false;
     } finally {
+      if (requestID === state.chatsRequest) {
+        state.chatsLoading = false;
+      }
       elements.chatsLoading?.setAttribute("hidden", "");
       if (accountAvailable()) {
         elements.refreshChats?.removeAttribute("disabled");
@@ -2427,6 +2456,30 @@
         elements.refreshChats?.setAttribute("disabled", "");
       }
     }
+  };
+
+  const refreshOnFocus = () => {
+    if (document.visibilityState === "hidden" || !state.selectedChat ||
+        !accountVerified()) {
+      return;
+    }
+    const now = Date.now();
+    if (now - state.lastFocusRefreshAt < 30000) {
+      return;
+    }
+    state.lastFocusRefreshAt = now;
+    window.clearTimeout(state.focusRefreshTimer);
+    state.focusRefreshTimer = window.setTimeout(() => {
+      if (document.visibilityState !== "hidden" && state.selectedChat && accountVerified()) {
+        loadChats(false)
+          .then((refreshed) => (refreshed || !state.chatsLoading
+            ? loadMessages("latest", false)
+            : null))
+          .catch((error) => {
+            showToast(`增量刷新失败：${error.message}`, 6000);
+          });
+      }
+    }, 250);
   };
 
   const loadAccount = async (verify = false) => {
@@ -2932,6 +2985,8 @@
   });
 
   elements.refreshChats?.addEventListener("click", () => loadChats(true));
+  document.addEventListener("visibilitychange", refreshOnFocus);
+  window.addEventListener("focus", refreshOnFocus);
   elements.loadOlder?.addEventListener("click", () => loadMessages("older"));
   elements.messageScroll?.addEventListener("scroll", () => {
     hideContextMenu();
