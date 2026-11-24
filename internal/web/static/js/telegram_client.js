@@ -98,6 +98,13 @@
     Boolean(entry) && Date.now() - Number(entry.loadedAt || 0) <= messageCacheMaxAge
   );
 
+  function newestID(messages) {
+    return messages.reduce(
+      (newest, message) => Math.max(newest, Number(message?.id) || 0),
+      0,
+    );
+  }
+
   const normalizeMediaMetadata = (media) => {
     if (!media || typeof media !== "object") {
       return null;
@@ -149,6 +156,7 @@
     selectedChatID: "",
     messages: [],
     nextBeforeID: 0,
+    nextSinceID: 0,
     activeFolder: "all",
     query: "",
     searchResults: null,
@@ -1157,6 +1165,7 @@
     resetMediaPreviews();
     state.messages = cached?.messages || [];
     state.nextBeforeID = Number(cached?.nextBeforeID) || 0;
+    state.nextSinceID = Number(cached?.nextSinceID) || newestID(state.messages);
     state.messagesRequest += 1;
     setSelectionMode(false);
     hideContextMenu();
@@ -1193,15 +1202,15 @@
     if (haveCachedMessages) {
       renderMessages();
       window.requestAnimationFrame(() => {
-        if (elements.messageScroll) {
-          elements.messageScroll.scrollTop = Number(cached.scrollTop) || 0;
-        }
+        restoreMessageViewport(cached || {});
       });
     }
     if (!options.deferMessages && accountAvailable() && accountVerified()) {
       loadMessages(haveCachedMessages ? "latest" : "initial", false, {
         restore: haveCachedMessages,
         restoreScrollTop: cached?.scrollTop,
+        anchorMessageID: cached?.anchorMessageID,
+        anchorOffset: cached?.anchorOffset,
       });
     } else if (!haveCachedMessages) {
       showNotice(elements.messagesError, "正在确认真实授权状态，暂不发起 Telegram 请求。");
@@ -1269,7 +1278,60 @@
     return Number(serverNextBeforeID) || 0;
   };
 
-  const cacheCurrentMessages = () => {
+  const captureMessageViewport = () => {
+    const viewport = elements.messageScroll;
+    if (!viewport || !elements.messageList) {
+      return {anchorMessageID: 0, anchorOffset: 0};
+    }
+    const top = viewport.getBoundingClientRect().top;
+    const rows = [...elements.messageList.querySelectorAll("[data-message-id]")];
+    const visible = rows.find((row) => row.getBoundingClientRect().bottom > top + 1);
+    return {
+      anchorMessageID: Number(visible?.dataset.messageId) || 0,
+      anchorOffset: visible
+        ? visible.getBoundingClientRect().top - top
+        : 0,
+    };
+  };
+
+  const restoreMessageViewport = (entry) => {
+    const viewport = elements.messageScroll;
+    if (!viewport) {
+      return;
+    }
+    const anchorID = Number(entry?.anchorMessageID) || 0;
+    if (anchorID > 0 && elements.messageList) {
+      const anchor = elements.messageList.querySelector(
+        `[data-message-id="${CSS.escape(String(anchorID))}"]`,
+      );
+      if (anchor) {
+        const offset = viewport.getBoundingClientRect().top;
+        viewport.scrollTop += anchor.getBoundingClientRect().top - offset -
+          (Number(entry.anchorOffset) || 0);
+        return;
+      }
+    }
+    viewport.scrollTop = Number(entry?.scrollTop) || 0;
+  };
+
+  const anchoredMessageWindow = (allMessages, limit, anchorID = 0) => {
+    if (allMessages.length <= limit) {
+      return allMessages;
+    }
+    const anchorIndex = allMessages.findIndex(
+      (message) => Number(message.id) === Number(anchorID),
+    );
+    if (anchorIndex < 0) {
+      return allMessages.slice(-limit);
+    }
+    const start = Math.min(
+      Math.max(0, anchorIndex - Math.floor(limit / 3)),
+      allMessages.length - limit,
+    );
+    return allMessages.slice(start, start + limit);
+  };
+
+  const cacheCurrentMessages = (viewport = captureMessageViewport()) => {
     const chat = state.selectedChat;
     if (!chat) {
       return;
@@ -1282,11 +1344,18 @@
     const allMessages = state.messages
       .map(normalizedMessage)
       .filter(Boolean);
-    const messages = allMessages.slice(-maxCachedMessagesPerChat);
+    const messages = anchoredMessageWindow(
+      allMessages,
+      maxCachedMessagesPerChat,
+      existing?.anchorMessageID || viewport.anchorMessageID,
+    );
     state.messageCache.set(key, {
       messages,
       nextBeforeID: cachedWindowNextBeforeID(allMessages, messages, state.nextBeforeID),
+      nextSinceID: state.nextSinceID || newestID(allMessages),
       scrollTop: elements.messageScroll?.scrollTop || 0,
+      anchorMessageID: viewport.anchorMessageID,
+      anchorOffset: viewport.anchorOffset,
       loadedAt: Date.now(),
     });
     trimMessageCache(state.messageCache);
@@ -1299,7 +1368,11 @@
     const allMessages = entry.messages
       .map(normalizedMessage)
       .filter(Boolean);
-    const messages = allMessages.slice(-maxCachedMessagesPerChat);
+    const messages = anchoredMessageWindow(
+      allMessages,
+      maxCachedMessagesPerChat,
+      entry.anchorMessageID,
+    );
     state.messageCache.set(messageCacheKey(chat), {
       messages,
       nextBeforeID: cachedWindowNextBeforeID(
@@ -1307,7 +1380,10 @@
         messages,
         entry.nextBeforeID,
       ),
+      nextSinceID: Number(entry.nextSinceID) || newestID(allMessages),
       scrollTop: Number(entry.scrollTop) || 0,
+      anchorMessageID: Number(entry.anchorMessageID) || 0,
+      anchorOffset: Number(entry.anchorOffset) || 0,
       loadedAt: Date.now(),
     });
     trimMessageCache(state.messageCache);
@@ -1319,6 +1395,96 @@
       ? current
       : current.filter((message) => Number(message.id) < oldestIncomingID);
     return mergeMessageItems(retainedOlder, incoming);
+  };
+
+  const mergeIncrementalMessageItems = (current, added, latestWindow) => {
+    const merged = mergeMessageItems(current, added);
+    if (!Array.isArray(latestWindow)) {
+      return merged;
+    }
+    if (latestWindow.length === 0) {
+      return added.length === 0 ? merged : mergeMessageItems(current, added);
+    }
+    const latestByID = new Map(
+      latestWindow.map((message) => [Number(message.id), message]),
+    );
+    const addedByID = new Map(added.map((message) => [Number(message.id), message]));
+    const windowOldest = latestWindow.reduce(
+      (oldest, message) => Math.min(oldest, Number(message.id) || Infinity),
+      Infinity,
+    );
+    const addedNewest = Math.max(...added.map((message) => Number(message.id) || 0));
+    return merged
+      .filter((message) => {
+        const id = Number(message.id);
+        if (addedByID.has(id) && !latestByID.has(id)) {
+          return false;
+        }
+        if (id >= windowOldest && !latestByID.has(id)) {
+          return false;
+        }
+        return true;
+      })
+      .map((message) => latestByID.get(Number(message.id)) || message);
+  };
+
+  const requestMessagePage = async (chat, params) => requestJSON(
+    `/api/v1/accounts/${encodeURIComponent(accountID)}/chats/` +
+      `${encodeURIComponent(chat.type)}/${encodeURIComponent(chat.peer_id)}/messages?${params}`,
+  );
+
+  const loadIncrementalPages = async (chat, sinceID) => {
+    let cursor = Number(sinceID) || 0;
+    let beforeID = 0;
+    let usingSince = true;
+    let complete = false;
+    const added = [];
+    let latestWindow = null;
+    let nextSinceID = cursor;
+    for (let page = 0; page < 20; page += 1) {
+      const params = new URLSearchParams({limit: "50"});
+      if (usingSince) {
+        params.set("since_id", String(sinceID));
+      } else {
+        params.set("before_id", String(beforeID));
+      }
+      const payload = await requestMessagePage(chat, params);
+      const allPageItems = Array.isArray(payload?.items)
+        ? payload.items.slice().reverse()
+        : [];
+      if (usingSince && latestWindow === null && Array.isArray(payload?.latest_items)) {
+        latestWindow = payload.latest_items.slice().reverse();
+      }
+      const pageItems = allPageItems.filter(
+        (message) => Number(message.id) > sinceID,
+      );
+      added.push(...pageItems);
+      nextSinceID = Math.max(
+        nextSinceID,
+        usingSince ? Number(payload?.next_since_id) || 0 : 0,
+        ...pageItems.map((message) => Number(message.id) || 0),
+      );
+      const oldestPageID = Number(allPageItems[0]?.id) || 0;
+      const moreOlder = allPageItems.length >= 50 && oldestPageID > sinceID;
+      const nextBefore = Number(payload?.next_before_id) || oldestPageID;
+      if (!usingSince && (!moreOlder || nextBefore <= sinceID)) {
+        complete = true;
+        break;
+      }
+      if (usingSince && !payload?.has_more && !moreOlder) {
+        complete = true;
+        break;
+      }
+      if (nextBefore <= sinceID) {
+        throw new Error("增量刷新未覆盖全部新增消息，请稍后重试");
+      }
+      beforeID = nextBefore;
+      usingSince = false;
+    }
+    if (!complete) {
+      throw new Error("增量刷新未覆盖全部新增消息，请稍后重试");
+    }
+    return {added, latestWindow, nextSinceID};
   };
 
   const mediaPreviewURL = (message, chat) => {
@@ -2176,6 +2342,7 @@
     const previousTop = options.restore && Number.isFinite(requestedTop)
       ? requestedTop
       : elements.messageScroll?.scrollTop || 0;
+    const previousViewport = captureMessageViewport();
     const previousMessages = state.messages;
     elements.messagesLoading?.toggleAttribute("hidden", !replacePage);
     elements.loadOlder?.setAttribute("disabled", "");
@@ -2186,20 +2353,34 @@
     }
 
     try {
+      const incremental = latestPage && !options.pivotMessageID &&
+        state.nextSinceID > 0;
       const params = new URLSearchParams({limit: "50"});
-      if (options.pivotMessageID) {
-        params.set("before_id", String(options.pivotMessageID + 1));
-      } else if (!latestPage && state.nextBeforeID > 0) {
-        params.set("before_id", String(state.nextBeforeID));
+      let payload;
+      let added = [];
+      let latestWindow = null;
+      if (incremental) {
+        const result = await loadIncrementalPages(chat, state.nextSinceID);
+        added = result.added;
+        latestWindow = result.latestWindow;
+        state.nextSinceID = result.nextSinceID;
+        payload = {items: added, latest_items: latestWindow};
+      } else {
+        if (options.pivotMessageID) {
+          params.set("before_id", String(options.pivotMessageID + 1));
+        } else if (!latestPage && state.nextBeforeID > 0) {
+          params.set("before_id", String(state.nextBeforeID));
+        }
+        payload = await requestMessagePage(chat, params);
+        added = Array.isArray(payload?.items) ? payload.items.slice().reverse() : [];
+        if (latestPage && state.nextSinceID === 0) {
+          state.nextSinceID = newestID(added) || state.nextSinceID;
+        }
       }
-      const payload = await requestJSON(
-        `/api/v1/accounts/${encodeURIComponent(accountID)}/chats/` +
-          `${encodeURIComponent(chat.type)}/${encodeURIComponent(chat.peer_id)}/messages?${params}`,
-      );
       if (requestID !== state.messagesRequest || messageCacheKey() !== chatKey) {
         return;
       }
-      const items = Array.isArray(payload?.items) ? payload.items.slice().reverse() : [];
+      const items = added;
       const previousByID = new Map(previousMessages.map((message) => [Number(message.id), message]));
       const newItems = items.filter((message) => !previousByID.has(Number(message.id)));
       const changed = newItems.length > 0 || items.some((message) => {
@@ -2214,7 +2395,9 @@
       });
       const nextMessages = options.pivotMessageID
         ? mergeMessageItems([], items)
-        : latestPage
+        : incremental
+          ? mergeIncrementalMessageItems(previousMessages, items, latestWindow)
+          : latestPage
           ? mergeLatestMessageItems(previousMessages, items)
           : mergeMessageItems(previousMessages, items);
       if (replacePage) {
@@ -2229,14 +2412,23 @@
         state.messages = nextMessages;
       }
       const messagesChanged = JSON.stringify(state.messages) !== JSON.stringify(previousMessages);
-      if (!latestPage || state.nextBeforeID === 0 || items.length > 0) {
+      if (incremental) {
+        state.nextSinceID = Number(payload?.next_since_id) || newestID(state.messages);
+      } else if (!latestPage || state.nextBeforeID === 0 || items.length > 0) {
         state.nextBeforeID = Number(payload?.next_before_id) || 0;
       }
       if (changed || messagesChanged) {
         renderMessages();
       }
       elements.loadOlder?.toggleAttribute("hidden", state.nextBeforeID <= 0);
-      if (replacePage && previousMessages.length === 0) {
+      const restoringAnchor = options.restore && Number(options.anchorMessageID) > 0;
+      if (restoringAnchor) {
+        restoreMessageViewport({
+          anchorMessageID: options.anchorMessageID,
+          anchorOffset: options.anchorOffset,
+          scrollTop: previousTop,
+        });
+      } else if (replacePage && previousMessages.length === 0) {
         scrollToBottom();
       } else if (latestPage && previousMessages.length === 0) {
         scrollToBottom();
@@ -2246,7 +2438,10 @@
           (changed || messagesChanged || options.restore)) {
         elements.messageScroll.scrollTop = previousTop;
       }
-      cacheCurrentMessages();
+      if (replacePage && latestPage && previousMessages.length > 0) {
+        state.nextSinceID = newestID(state.messages) || state.nextSinceID;
+      }
+      cacheCurrentMessages(previousViewport);
       scheduleStickyDate();
       if (state.pendingMessageTarget) {
         window.requestAnimationFrame(() => {
@@ -2295,7 +2490,10 @@
       const allMessages = mergeMessageItems([],
         payload.items.slice().reverse(),
       );
-      const messages = allMessages.slice(-maxCachedMessagesPerChat);
+      const messages = anchoredMessageWindow(
+        allMessages,
+        maxCachedMessagesPerChat,
+      );
       cacheConversation(chat, {
         messages,
         nextBeforeID: cachedWindowNextBeforeID(
@@ -2304,6 +2502,7 @@
           payload.next_before_id,
         ),
         scrollTop: Number.MAX_SAFE_INTEGER,
+        nextSinceID: newestID(allMessages),
       });
       return true;
     } catch (error) {
@@ -2329,6 +2528,8 @@
       loadMessages("latest", false, {
         restore: true,
         restoreScrollTop: cached.scrollTop,
+        anchorMessageID: cached.anchorMessageID,
+        anchorOffset: cached.anchorOffset,
       });
       return;
     }
@@ -2347,6 +2548,12 @@
         restoreScrollTop: restored
           ? state.messageCache.get(chatKey)?.scrollTop
           : undefined,
+        anchorMessageID: restored
+          ? state.messageCache.get(chatKey)?.anchorMessageID
+          : 0,
+        anchorOffset: restored
+          ? state.messageCache.get(chatKey)?.anchorOffset
+          : 0,
       });
     } else if (!restored) {
       showNotice(elements.messagesError, "正在确认真实授权状态，暂不发起 Telegram 请求。");
@@ -2424,7 +2631,7 @@
     return true;
   };
 
-  const loadChats = async (notify = false) => {
+  const loadChats = async (notify = false, options = {}) => {
     if (state.chatsLoading) {
       return false;
     }
@@ -2469,7 +2676,11 @@
       } else if (state.selectedChat) {
         state.selectedChat = state.chats.find((chat) => chat.id === state.selectedChat.id) ||
           state.selectedChat;
-        openChat(state.selectedChat);
+        if (options.skipMessageRefresh) {
+          selectChat(state.selectedChat, {deferMessages: true});
+        } else {
+          openChat(state.selectedChat);
+        }
       }
       if (state.query) {
         runSearch();
@@ -2528,10 +2739,8 @@
     window.clearTimeout(state.focusRefreshTimer);
     state.focusRefreshTimer = window.setTimeout(() => {
       if (document.visibilityState !== "hidden" && state.selectedChat && accountVerified()) {
-        loadChats(false)
-          .then((refreshed) => (refreshed || !state.chatsLoading
-            ? loadMessages("latest", false)
-            : null))
+        loadChats(false, {skipMessageRefresh: true})
+          .then((refreshed) => (refreshed ? loadMessages("latest", false) : null))
           .catch((error) => {
             showToast(`增量刷新失败：${error.message}`, 6000);
           });

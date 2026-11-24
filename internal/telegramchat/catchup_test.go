@@ -1,6 +1,7 @@
 package telegramchat
 
 import (
+	"context"
 	"errors"
 	"testing"
 )
@@ -120,6 +121,114 @@ func TestCollectMessagePagesPreservesBacklogOnPaginationFailure(t *testing.T) {
 	}
 	if !collection.Backlog || collection.PagesRead != 1 || collection.NewestID != 200 {
 		t.Fatalf("failed collection = %+v", collection)
+	}
+}
+
+func TestReadIncrementalMessagesFillsMoreThanOnePage(t *testing.T) {
+	pages := map[int]MessagePage{
+		0:   {Items: messageRange(220, 171)},
+		171: {Items: messageRange(170, 121)},
+		121: {Items: messageRange(120, 101)},
+		101: {Items: messageRange(100, 99)},
+	}
+	var offsets []int
+	page, err := readIncrementalMessages(
+		context.Background(),
+		MessageQuery{SinceID: 100, Limit: 50},
+		func(beforeID, _ int) (MessagePage, error) {
+			offsets = append(offsets, beforeID)
+			return pages[beforeID], nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("readIncrementalMessages() error = %v", err)
+	}
+	if len(offsets) != 4 || offsets[0] != 0 || offsets[1] != 171 ||
+		offsets[2] != 121 || offsets[3] != 101 {
+		t.Fatalf("history offsets = %v, want [0 171 121 101]", offsets)
+	}
+	if page.HasMore || page.NextSinceID != 220 {
+		t.Fatalf("incremental page state = %+v", page)
+	}
+	if len(page.Items) != 120 || page.Items[0].ID != 220 ||
+		page.Items[len(page.Items)-1].ID != 101 {
+		t.Fatalf("incremental items = %d, first %d, last %d",
+			len(page.Items), page.Items[0].ID, page.Items[len(page.Items)-1].ID)
+	}
+	if len(page.LatestItems) != 50 || page.LatestItems[0].ID != 220 ||
+		page.LatestItems[len(page.LatestItems)-1].ID != 171 {
+		t.Fatalf("latest authoritative window = %+v", page.LatestItems)
+	}
+}
+
+func TestReadIncrementalMessagesContinuesFromShortLatestWindow(t *testing.T) {
+	var offsets []int
+	page, err := readIncrementalMessages(
+		context.Background(),
+		MessageQuery{SinceID: 100, Limit: 50},
+		func(beforeID, _ int) (MessagePage, error) {
+			offsets = append(offsets, beforeID)
+			switch beforeID {
+			case 0:
+				return MessagePage{Items: messageRange(150, 136)}, nil
+			case 136:
+				return MessagePage{Items: messageRange(135, 101)}, nil
+			case 101:
+				return MessagePage{Items: messageRange(100, 99)}, nil
+			default:
+				t.Fatalf("unexpected history offset %d", beforeID)
+				return MessagePage{}, nil
+			}
+		},
+	)
+	if err != nil {
+		t.Fatalf("readIncrementalMessages() error = %v", err)
+	}
+	if len(offsets) != 3 || offsets[0] != 0 || offsets[1] != 136 || offsets[2] != 101 {
+		t.Fatalf("history offsets = %v, want [0 136 101]", offsets)
+	}
+	if len(page.Items) != 50 || page.Items[0].ID != 150 ||
+		page.Items[len(page.Items)-1].ID != 101 || page.NextSinceID != 150 {
+		t.Fatalf("incremental page = %+v", page)
+	}
+}
+
+func TestReadIncrementalMessagesFiltersIgnoredMinID(t *testing.T) {
+	page, err := readIncrementalMessages(
+		context.Background(),
+		MessageQuery{SinceID: 100, Limit: 50},
+		func(_, _ int) (MessagePage, error) {
+			return MessagePage{Items: messageRange(104, 96)}, nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("readIncrementalMessages() error = %v", err)
+	}
+	if len(page.Items) != 4 || page.Items[0].ID != 104 ||
+		page.Items[len(page.Items)-1].ID != 101 {
+		t.Fatalf("incremental items = %+v, want IDs 104..101", page.Items)
+	}
+	if len(page.LatestItems) != 9 {
+		t.Fatalf("latest authoritative window = %+v, want the unfiltered server page", page.LatestItems)
+	}
+}
+
+func TestReadIncrementalMessagesReturnsContinuationAtPageCap(t *testing.T) {
+	requests := 0
+	page, err := readIncrementalMessages(
+		context.Background(),
+		MessageQuery{SinceID: 1, Limit: 1},
+		func(_, _ int) (MessagePage, error) {
+			requests++
+			return MessagePage{Items: []Message{{ID: 1000 - requests}}}, nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("readIncrementalMessages() error = %v", err)
+	}
+	if !page.HasMore || page.NextSinceID <= 1 ||
+		page.NextBeforeID <= 1 || requests != maxIncrementalPages {
+		t.Fatalf("continuation = %+v after %d requests", page, requests)
 	}
 }
 

@@ -447,6 +447,7 @@ type fakeTelegramChatService struct {
 	validateCalls  int
 	inspectCalls   int
 	resetID        int64
+	messageQuery   telegramchat.MessageQuery
 }
 
 type fakeListenerTelegramChatService struct {
@@ -572,9 +573,9 @@ func (s *fakeTelegramChatService) Messages(
 	_ int64,
 	_ string,
 	_ int64,
-	_ int,
-	_ int,
+	query telegramchat.MessageQuery,
 ) (telegramchat.MessagePage, error) {
+	s.messageQuery = query
 	return s.messages, s.messagesErr
 }
 
@@ -5259,6 +5260,78 @@ func TestListChatMessagesFiltersLocalDeletionAfterTelegramRefresh(t *testing.T) 
 	}
 	if searchPage.Total != 0 {
 		t.Fatalf("locally deleted message remained searchable: %+v", searchPage)
+	}
+}
+
+func TestListChatMessagesForwardsIncrementalCursor(t *testing.T) {
+	verifiedAt := time.Now().UTC()
+	accounts := &fakeAccountService{
+		created: account.Account{
+			ID:             42,
+			Status:         account.StatusOnline,
+			LastVerifiedAt: &verifiedAt,
+		},
+	}
+	chats := &fakeTelegramChatService{
+		messages: telegramchat.MessagePage{
+			Items:        []telegramchat.Message{{ID: 101}},
+			LatestItems:  []telegramchat.Message{{ID: 101}},
+			Total:        1,
+			Limit:        50,
+			NextBeforeID: 95,
+			NextSinceID:  101,
+			HasMore:      true,
+		},
+	}
+	recorder := httptest.NewRecorder()
+	newTestHandlerWithDependencies(
+		accounts,
+		&fakeTelegramAuthService{},
+		chats,
+		nil,
+	).ServeHTTP(recorder, httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/accounts/42/chats/user/99/messages?since_id=100&limit=25",
+		nil,
+	))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", recorder.Code, recorder.Body.String())
+	}
+	if chats.messageQuery.SinceID != 100 || chats.messageQuery.BeforeID != 0 ||
+		chats.messageQuery.Limit != 25 {
+		t.Fatalf("message query = %+v, want since_id 100 and limit 25", chats.messageQuery)
+	}
+	if !strings.Contains(recorder.Body.String(), `"next_since_id":101`) ||
+		!strings.Contains(recorder.Body.String(), `"next_before_id":95`) ||
+		!strings.Contains(recorder.Body.String(), `"has_more":true`) {
+		t.Fatalf("response = %s, want incremental continuation", recorder.Body.String())
+	}
+}
+
+func TestListChatMessagesRejectsConflictingCursors(t *testing.T) {
+	verifiedAt := time.Now().UTC()
+	accounts := &fakeAccountService{
+		created: account.Account{
+			ID:             42,
+			Status:         account.StatusOnline,
+			LastVerifiedAt: &verifiedAt,
+		},
+	}
+	recorder := httptest.NewRecorder()
+	newTestHandlerWithDependencies(
+		accounts,
+		&fakeTelegramAuthService{},
+		&fakeTelegramChatService{},
+		nil,
+	).ServeHTTP(recorder, httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/accounts/42/chats/user/99/messages?before_id=100&since_id=90",
+		nil,
+	))
+	if recorder.Code != http.StatusBadRequest ||
+		!strings.Contains(recorder.Body.String(), `"code":"invalid_query"`) {
+		t.Fatalf("status = %d, body = %s; want invalid_query",
+			recorder.Code, recorder.Body.String())
 	}
 }
 

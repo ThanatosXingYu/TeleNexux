@@ -656,3 +656,36 @@ func TestConversationCacheIsBoundedAndExpires(t *testing.T) {
 		t.Fatal("expired conversation cache entry must not be served")
 	}
 }
+
+func TestMergeConversationCacheKeepsHistoryAndAppliesLatestWindow(t *testing.T) {
+	service := &Service{history: make(map[string]cachedConversation)}
+	now := time.Now().UTC()
+	service.writeConversationCache(9, "user", 42, MessagePage{
+		Items: []Message{
+			{ID: 8, Text: "older"},
+			{ID: 9, Text: "cached"},
+		},
+		NextBeforeID: 8,
+	}, now.Add(-time.Minute))
+	service.mergeConversationCache(9, "user", 42, MessagePage{
+		Items: []Message{
+			{ID: 10, Text: "newer"},
+			{ID: 9, Text: "edited"},
+		},
+		LatestItems: []Message{
+			{ID: 10, Text: "newer"},
+			{ID: 9, Text: "edited"},
+		},
+		Limit: 50,
+	}, now)
+
+	cached, ok := service.CachedConversation(9, "user", 42)
+	if !ok || len(cached.Items) != 3 {
+		t.Fatalf("merged cache = %+v, %t; want messages 8..10", cached, ok)
+	}
+	if cached.Items[0].ID != 10 || cached.Items[0].Text != "newer" ||
+		cached.Items[1].ID != 9 || cached.Items[1].Text != "edited" ||
+		cached.Items[2].ID != 8 {
+		t.Fatalf("merged cache order = %+v", cached.Items)
+	}
+}

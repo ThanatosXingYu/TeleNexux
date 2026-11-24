@@ -111,6 +111,9 @@ type MessagePage struct {
 	Total        int       `json:"total"`
 	Limit        int       `json:"limit"`
 	NextBeforeID int       `json:"next_before_id,omitempty"`
+	NextSinceID  int       `json:"next_since_id,omitempty"`
+	HasMore      bool      `json:"has_more,omitempty"`
+	LatestItems  []Message `json:"latest_items,omitempty"`
 }
 
 type CachedConversation struct {
@@ -128,7 +131,14 @@ const (
 	conversationCacheTTL   = 30 * time.Minute
 	conversationCacheLimit = 64
 	conversationCacheItems = 300
+	maxIncrementalPages    = 20
 )
+
+type MessageQuery struct {
+	BeforeID int
+	SinceID  int
+	Limit    int
+}
 
 // DeletionNotice carries the minimum stable fields from a Telegram deletion
 // update. An unknown peer type means the update did not identify a chat.
@@ -292,16 +302,16 @@ func (s *Service) Messages(
 	accountID int64,
 	peerType string,
 	peerID int64,
-	beforeID int,
-	limit int,
+	query MessageQuery,
 ) (MessagePage, error) {
 	if s == nil {
 		return MessagePage{}, ErrNotConfigured
 	}
-	if peerID <= 0 || beforeID < 0 {
+	if peerID <= 0 || query.BeforeID < 0 || query.SinceID < 0 ||
+		(query.BeforeID > 0 && query.SinceID > 0) {
 		return MessagePage{}, ErrPeerNotFound
 	}
-	limit = normalizeLimit(limit)
+	query.Limit = normalizeLimit(query.Limit)
 	var page MessagePage
 	err := s.withClient(ctx, accountID, func(ctx context.Context, client *telegram.Client) error {
 		inputPeer, err := s.resolveInputPeer(ctx, client.API(), accountID, peerType, peerID)
@@ -312,29 +322,169 @@ func (s *Service) Messages(
 		if err != nil {
 			return err
 		}
-		result, err := client.API().MessagesGetHistory(
-			ctx,
-			messageHistoryRequest(inputPeer, beforeID, limit),
-		)
-		if err != nil {
+		fetch := func(beforeID, limit int) (MessagePage, error) {
+			result, err := client.API().MessagesGetHistory(
+				ctx,
+				messageHistoryRequest(inputPeer, beforeID, limit),
+			)
+			if err != nil {
+				return MessagePage{}, err
+			}
+			s.cacheMessagesResult(accountID, result, time.Now())
+			return mapMessages(result, limit, selfID, selfName)
+		}
+		if query.SinceID == 0 {
+			page, err = fetch(query.BeforeID, query.Limit)
 			return err
 		}
-		s.cacheMessagesResult(accountID, result, time.Now())
-		page, err = mapMessages(
-			result,
-			limit,
-			selfID,
-			selfName,
-		)
+		page, err = readIncrementalMessages(ctx, query, fetch)
 		return err
 	})
 	if err != nil {
 		return MessagePage{}, err
 	}
-	if beforeID == 0 {
-		s.writeConversationCache(accountID, peerType, peerID, page, time.Now())
+	if query.BeforeID == 0 {
+		if query.SinceID > 0 {
+			s.mergeConversationCache(accountID, peerType, peerID, page, time.Now())
+		} else {
+			s.writeConversationCache(accountID, peerType, peerID, page, time.Now())
+		}
 	}
 	return page, nil
+}
+
+func readIncrementalMessages(
+	ctx context.Context,
+	query MessageQuery,
+	fetch func(beforeID, limit int) (MessagePage, error),
+) (MessagePage, error) {
+	var (
+		items      []Message
+		latest     MessagePage
+		oldestID   int
+		cursor     = query.SinceID
+		hasMore    bool
+		pagesRead  int
+		latestRead bool
+	)
+	for pagesRead < maxIncrementalPages {
+		if err := ctx.Err(); err != nil {
+			return MessagePage{}, err
+		}
+		beforeID := 0
+		if latestRead {
+			if oldestID == 0 {
+				break
+			}
+			beforeID = oldestID
+		}
+		batch, err := fetch(beforeID, query.Limit)
+		if err != nil {
+			return MessagePage{}, err
+		}
+		pagesRead++
+		if !latestRead {
+			latest = batch
+			latestRead = true
+		}
+		if len(batch.Items) == 0 {
+			break
+		}
+		newer := make([]Message, 0, len(batch.Items))
+		oldestID = 0
+		for _, message := range batch.Items {
+			if oldestID == 0 || message.ID < oldestID {
+				oldestID = message.ID
+			}
+			if message.ID <= query.SinceID {
+				continue
+			}
+			if message.ID > cursor {
+				cursor = message.ID
+			}
+			newer = append(newer, message)
+		}
+		items = append(items, newer...)
+		// A short page is not proof that every incremental gap is filled:
+		// the authoritative latest window can be shorter than the request
+		// while messages older than since_id still exist.
+		if oldestID <= query.SinceID {
+			break
+		}
+		if pagesRead >= maxIncrementalPages && oldestID > query.SinceID {
+			hasMore = true
+			break
+		}
+	}
+	items = mergeMessageItems(items)
+	latestWindow := mergeMessageItems(latest.Items)
+	latest.Items = items
+	latest.LatestItems = latestWindow
+	latest.Total = len(items)
+	latest.Limit = query.Limit
+	latest.NextBeforeID = 0
+	if hasMore {
+		latest.NextBeforeID = oldestID
+	}
+	latest.NextSinceID = cursor
+	latest.HasMore = hasMore
+	if len(items) == 0 {
+		latest.NextSinceID = query.SinceID
+	}
+	return latest, nil
+}
+
+func mergeMessageItems(groups ...[]Message) []Message {
+	byID := make(map[int]Message)
+	for _, items := range groups {
+		for _, item := range items {
+			if item.ID > 0 {
+				byID[item.ID] = item
+			}
+		}
+	}
+	merged := make([]Message, 0, len(byID))
+	for _, item := range byID {
+		merged = append(merged, item)
+	}
+	sort.Slice(merged, func(i, j int) bool {
+		return merged[i].ID > merged[j].ID
+	})
+	return merged
+}
+
+func (s *Service) mergeConversationCache(
+	accountID int64,
+	peerType string,
+	peerID int64,
+	page MessagePage,
+	at time.Time,
+) {
+	key := conversationCacheKey(accountID, peerType, peerID)
+	s.historyMu.Lock()
+	cached, ok := s.history[key]
+	if !ok {
+		s.historyMu.Unlock()
+		s.writeConversationCache(accountID, peerType, peerID, page, at)
+		return
+	}
+	merged := mergeMessageItems(cached.page.Items, page.Items, page.LatestItems)
+	if len(merged) > conversationCacheItems {
+		merged = merged[:conversationCacheItems]
+	}
+	nextBefore := cached.page.NextBeforeID
+	if len(page.Items) > 0 && page.NextBeforeID > 0 {
+		nextBefore = page.NextBeforeID
+	}
+	cached.page = MessagePage{
+		Items:        merged,
+		Total:        len(merged),
+		Limit:        page.Limit,
+		NextBeforeID: nextBefore,
+	}
+	cached.updatedAt = at.UTC()
+	s.history[key] = cached
+	s.historyMu.Unlock()
 }
 
 func selfIdentity(ctx context.Context, client *telegram.Client) (int64, string, error) {

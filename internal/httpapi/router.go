@@ -91,8 +91,7 @@ type TelegramChatService interface {
 		accountID int64,
 		peerType string,
 		peerID int64,
-		beforeID int,
-		limit int,
+		query telegramchat.MessageQuery,
 	) (telegramchat.MessagePage, error)
 	CurrentProfile(ctx context.Context, accountID int64) (telegramchat.Profile, error)
 	UpdateCurrentProfile(
@@ -3112,7 +3111,25 @@ func (a *API) listChatMessages(w http.ResponseWriter, r *http.Request) {
 		}
 		beforeID = parsed
 	}
-	page, err := a.chats.Messages(r.Context(), accountID, peerType, peerID, beforeID, limit)
+	sinceID := 0
+	if raw := r.URL.Query().Get("since_id"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			writeError(w, http.StatusBadRequest, "invalid_query", "since_id must be a non-negative integer")
+			return
+		}
+		sinceID = parsed
+	}
+	if beforeID > 0 && sinceID > 0 {
+		writeError(w, http.StatusBadRequest, "invalid_query",
+			"before_id and since_id cannot be combined")
+		return
+	}
+	page, err := a.chats.Messages(r.Context(), accountID, peerType, peerID, telegramchat.MessageQuery{
+		BeforeID: beforeID,
+		SinceID:  sinceID,
+		Limit:    limit,
+	})
 	if err != nil {
 		a.writeChatError(r.Context(), w, accountID, err)
 		return
@@ -3131,6 +3148,20 @@ func (a *API) listChatMessages(w http.ResponseWriter, r *http.Request) {
 	if len(visible) != len(page.Items) {
 		page.Total = len(visible)
 		page.Items = visible
+	}
+	if page.LatestItems != nil {
+		latest, err := a.filterLocallyDeletedMessages(
+			r.Context(),
+			accountID,
+			peerType,
+			peerID,
+			page.LatestItems,
+		)
+		if err != nil {
+			a.writeDeletedMessageStateError(w, accountID, peerType, peerID, err)
+			return
+		}
+		page.LatestItems = latest
 	}
 	a.indexMessages(r.Context(), accountID, peerType, peerID, page.Items)
 	writeJSON(w, http.StatusOK, page)

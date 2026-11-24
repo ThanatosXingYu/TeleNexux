@@ -92,7 +92,7 @@ func TestTelegramClientScriptBehaviors(t *testing.T) {
 		`error: "已掉线"`,
 		`textContent`,
 		`messageCache: emptyMessageCache()`,
-		`.slice(-maxCachedMessagesPerChat)`,
+		`anchoredMessageWindow(`,
 		`const restoreServerConversation = async (chat) => {`,
 		`/messages/cache`,
 		`payload.items.slice().reverse()`,
@@ -324,6 +324,28 @@ func TestTelegramClientLatestRefreshUsesNewestServerWindow(t *testing.T) {
 	}
 }
 
+func TestTelegramClientDefinesMessageHelpersBeforeFirstUse(t *testing.T) {
+	content, err := os.ReadFile("telegram_client.js")
+	if err != nil {
+		t.Fatalf("read telegram_client.js: %v", err)
+	}
+	script := string(content)
+	definition := strings.Index(script, "function newestID(messages) {")
+	firstUse := strings.Index(script, "newestID(state.messages)")
+	if definition < 0 || firstUse < 0 || definition > firstUse {
+		t.Fatal("newestID must be defined before selectChat can use it")
+	}
+	for _, helper := range []string{
+		"const captureMessageViewport = () => {",
+		"const restoreMessageViewport = (entry) => {",
+		"const anchoredMessageWindow = (allMessages, limit, anchorID = 0) => {",
+	} {
+		if !strings.Contains(script, helper) {
+			t.Errorf("telegram_client.js missing viewport helper %q", helper)
+		}
+	}
+}
+
 func TestTelegramClientMessageLoadingIsOwnedByActiveRequest(t *testing.T) {
 	content, err := os.ReadFile("telegram_client.js")
 	if err != nil {
@@ -419,6 +441,12 @@ const setProfileOpen = (open) => {
 };
 const accountVerified = () => true;
 const accountAvailable = () => true;
+function newestID(messages) {
+  return messages.reduce(
+    (newest, message) => Math.max(newest, Number(message?.id) || 0),
+    0,
+  );
+}
 const messageCacheKey = () => "unused";
 const cachedMessagesFresh = () => false;
 const resetMediaPreviews = () => {};
@@ -572,7 +600,7 @@ func TestTelegramClientPreservesRestoredScrollWithoutChanges(t *testing.T) {
 		"} else if (elements.messageScroll &&",
 		"(changed || messagesChanged || options.restore)) {",
 		"elements.messageScroll.scrollTop = previousTop;",
-		"cacheCurrentMessages();",
+		"cacheCurrentMessages(previousViewport);",
 		"scheduleStickyDate();",
 	} {
 		if !strings.Contains(body, required) {
@@ -586,7 +614,7 @@ func TestTelegramClientPreservesRestoredScrollWithoutChanges(t *testing.T) {
 		t.Fatal("latest refresh must not overwrite scrollTop when the message window is unchanged")
 	}
 
-	cacheCall := strings.Index(body, "      cacheCurrentMessages();")
+	cacheCall := strings.Index(body, "      cacheCurrentMessages(previousViewport);")
 	restoreCall := strings.Index(body, "} else if (elements.messageScroll &&")
 	if cacheCall < 0 || restoreCall < 0 || cacheCall < restoreCall {
 		t.Fatal("message cache must be captured after restoring the intended scroll position")
@@ -693,13 +721,14 @@ func TestTelegramClientMessageWindowMergeBehavior(t *testing.T) {
 	}
 	script := string(content)
 	mergeStart := strings.Index(script, "  const mergeMessageItems = (current, incoming) => {")
-	mergeEnd := strings.Index(script, "  const mediaPreviewURL = (message, chat) => {")
+	mergeEnd := strings.Index(script, "  const requestMessagePage = async (chat, params) => requestJSON(")
 	if mergeStart < 0 || mergeEnd <= mergeStart {
 		t.Fatal("message merge behavior block is missing")
 	}
 	functions := script[mergeStart:mergeEnd] +
 		"\nglobalThis.__mergeMessageItems = mergeMessageItems;" +
 		"\nglobalThis.__mergeLatestMessageItems = mergeLatestMessageItems;" +
+		"\nglobalThis.__mergeIncrementalMessageItems = mergeIncrementalMessageItems;" +
 		"\nglobalThis.__cachedWindowNextBeforeID = cachedWindowNextBeforeID;"
 
 	testScript := `
@@ -792,6 +821,36 @@ assert.equal(
   __cachedWindowNextBeforeID(shortMessages, shortMessages, 1),
   1,
   "complete caches must keep the server cursor",
+);
+const added = items([170, 169, 101, 100], "incoming");
+const retained = items([1, 2, 3], "history");
+const merged = __mergeIncrementalMessageItems(
+  retained,
+  added,
+  null,
+);
+assert.deepEqual(
+  merged.map((item) => item.id),
+  [1, 2, 3, 100, 101, 169, 170],
+  "incremental pages must fill the gap while preserving older history",
+);
+assert.deepEqual(
+  __mergeIncrementalMessageItems(
+    merged,
+    items([101]),
+    null,
+  ).map((item) => item.id),
+  [1, 2, 3, 100, 101, 169, 170],
+  "a continuation without a new authoritative window must preserve the gap fill",
+);
+assert.deepEqual(
+  __mergeIncrementalMessageItems(
+    merged,
+    [],
+    items([170]),
+  ).map((item) => item.id),
+  [1, 2, 3, 100, 101, 169, 170],
+  "an authoritative window refresh must remove deleted messages inside that window",
 );
 `
 	cmd := exec.Command("node", "-e", functions+"\n"+testScript)
