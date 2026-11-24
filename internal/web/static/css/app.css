@@ -3803,19 +3803,19 @@ a {
 }
 
 .accounts-table th:nth-child(2) {
-  width: 24%;
+  width: 27%;
 }
 
 .accounts-table th:nth-child(3) {
-  width: 17%;
+  width: 21%;
 }
 
 .accounts-table th:nth-child(4) {
-  width: 14%;
+  width: 13%;
 }
 
 .accounts-table th:nth-child(5) {
-  width: 9%;
+  width: 7%;
 }
 
 .accounts-table th:nth-child(6) {
@@ -3883,15 +3883,15 @@ a {
   }
 
   .accounts-table th:nth-child(2) {
-    width: 24%;
+    width: 27%;
   }
 
   .accounts-table th:nth-child(3) {
-    width: 19%;
+    width: 21%;
   }
 
   .accounts-table th:nth-child(4) {
-    width: 17%;
+    width: 14%;
   }
 
   .accounts-table th:nth-child(5) {
@@ -3899,7 +3899,7 @@ a {
   }
 
   .accounts-table th:nth-child(6) {
-    width: 13%;
+    width: 11%;
   }
 
   .accounts-table th:nth-child(7) {
@@ -3976,15 +3976,15 @@ a {
 
 @media (min-width: 920px) and (max-width: 1100px) {
   .accounts-table th:nth-child(2) {
-    width: 26%;
+    width: 29%;
   }
 
   .accounts-table th:nth-child(3) {
-    width: 21%;
+    width: 23%;
   }
 
   .accounts-table th:nth-child(4) {
-    width: 18%;
+    width: 15%;
   }
 
   .accounts-table th:nth-child(7) {
@@ -4194,6 +4194,24 @@ a {
   font-weight: 550;
 }
 
+.account-identity-username {
+  color: var(--text-secondary);
+}
+
+.account-contact {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.account-contact-empty {
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .copy-value {
   display: inline-flex;
   align-items: center;
@@ -4312,6 +4330,16 @@ a {
   overflow-wrap: break-word;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+.account-status-copy .account-status-verified {
+  display: block;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .account-status::before {

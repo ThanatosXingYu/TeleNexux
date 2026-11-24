@@ -1032,6 +1032,13 @@
     badge.className = `account-status account-status-${state.key}`;
     badge.textContent = state.label;
     wrapper.append(badge);
+    wrapper.append(element(
+      "small",
+      "account-status-verified",
+      account.last_verified_at
+        ? `最近校验 ${formatAccountDate(account.last_verified_at)}`
+        : "最近校验 尚未完成",
+    ));
     if (state.reason) {
       const reason = document.createElement("small");
       reason.textContent = state.reason;
@@ -1370,11 +1377,23 @@
     identityCopy.className = "account-identity-copy";
     const name = document.createElement("strong");
     name.textContent = account.display_name || "未设置姓名";
-    const telegramID = document.createElement("small");
-    telegramID.textContent = `Telegram ID ${account.id}`;
-    identityCopy.append(name, telegramID);
+    identityCopy.append(name, element("small", "", `Telegram ID ${account.id}`));
+    if (account.username) {
+      identityCopy.append(element("small", "account-identity-username", `@${account.username}`));
+    }
     identity.append(avatar, identityCopy);
     return identity;
+  };
+
+  const createAccountContact = (account) => {
+    const contact = element("span", "account-contact");
+    contact.append(copyValue(formatPhone(account.phone_number), "手机号", "phone"));
+    if (account.username) {
+      contact.append(copyValue(`@${account.username}`, "用户名", "username"));
+    } else {
+      contact.append(element("small", "account-contact-empty", "未设置用户名"));
+    }
+    return contact;
   };
 
   let accountActionMenuSequence = 0;
@@ -1735,11 +1754,6 @@
       row.dataset.accountId = String(account.id);
 
       const identity = createAccountIdentity(account);
-      const phone = copyValue(formatPhone(account.phone_number), "手机号", "phone");
-      const username = account.username
-        ? copyValue(`@${account.username}`, "用户名", "username")
-        : "未设置";
-
       const status = createStatus(account);
       const proxy = element(
         "span",
@@ -1750,10 +1764,9 @@
       row.append(
         tableCell(createAccountSelection(account, "account-row-select")),
         tableCell(identity),
-        tableCell(phone),
-        tableCell(username),
-        tableCell(proxy),
+        tableCell(createAccountContact(account)),
         tableCell(status),
+        tableCell(proxy),
         tableCell(createAccountActionStack(account)),
       );
       accountBody.append(row);

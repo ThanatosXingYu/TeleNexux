@@ -105,6 +105,10 @@ func TestScriptUsesOnlyReferencedControls(t *testing.T) {
 		`copyValue(formatPhone(account.phone_number), "手机号", "phone")`,
 		`createAccountRowActions(account)`,
 		`createAccountActionStack(account)`,
+		`createAccountContact(account)`,
+		`account-identity-username`,
+		`account-contact-empty`,
+		`account-status-verified`,
 		`data-account-feedback`,
 		`accountRowFeedback(account.id)`,
 		`setAccountRowFeedback(account.id, feedback, feedbackKind)`,
@@ -257,6 +261,9 @@ func TestAccountActionMenuStylesStayCompact(t *testing.T) {
 		".account-action-menu button.is-danger",
 		".account-action-menu.is-above",
 		".account-actions-stack {",
+		".account-contact {",
+		".account-identity-username {",
+		".account-status-verified {",
 	} {
 		if !strings.Contains(styles, expected) {
 			t.Errorf("app.css missing compact account action style %q", expected)

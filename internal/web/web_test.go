@@ -545,11 +545,10 @@ func TestAccountsTableKeepsAccountColumnShape(t *testing.T) {
 	body := recorder.Body.String()
 	for _, expected := range []string{
 		`<th class="account-select-column">`,
-		`<th>账号</th>`,
-		`<th>手机号</th>`,
-		`<th>用户名</th>`,
-		`<th>代理</th>`,
+		`<th>身份</th>`,
+		`<th>联系方式</th>`,
 		`<th>状态</th>`,
+		`<th>代理</th>`,
 		`<th>操作</th>`,
 	} {
 		if !strings.Contains(body, expected) {
@@ -564,7 +563,10 @@ func TestAccountsTableKeepsAccountColumnShape(t *testing.T) {
 		}
 	}
 	if strings.Contains(accountTable, `<th>最近校验</th>`) {
-		t.Fatal("accounts table must keep verification time inside the action column")
+		t.Fatal("accounts table must keep verification time in the status column")
+	}
+	if strings.Contains(accountTable, `<th>用户名</th>`) {
+		t.Fatal("accounts table must merge username into identity and contact columns")
 	}
 	if strings.Contains(body, `class="accounts-table" data`) {
 		t.Fatal("accounts table layout must not depend on runtime data attributes")
