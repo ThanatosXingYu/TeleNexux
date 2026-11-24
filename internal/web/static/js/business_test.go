@@ -30,6 +30,7 @@ func TestBusinessScriptUsesAuthenticatedAPIs(t *testing.T) {
 		`delivery_next_attempt_at`,
 		`/api/v1/monitor/alerts`,
 		`/api/v1/monitor/notifications`,
+		`/api/v1/evidence/manifest?days=7`,
 		`/api/v1/monitor/notifications/${encodeURIComponent(item.id)}/retry`,
 		`initGlobalNotifications`,
 		`has-unread-notifications`,
@@ -50,6 +51,11 @@ func TestBusinessScriptUsesAuthenticatedAPIs(t *testing.T) {
 		`data-dashboard-posture-alert-state`,
 		`data-dashboard-posture-summary`,
 		`data-dashboard-posture-state`,
+		`data_state`,
+		`incomplete_batches`,
+		`消息量不能直接解释为业务变化`,
+		`dashboard-queue-priority`,
+		`P${priority}`,
 		`abnormalSections.map((section) => section.label)`,
 		`各项状态以对应页面为准`,
 		`renderPosture`,
@@ -407,8 +413,8 @@ func TestBusinessDashboardCollectionDistinguishesEmptyTargets(t *testing.T) {
 		t.Fatalf("read business.js: %v", err)
 	}
 	script := string(content)
-	start := strings.Index(script, "    const renderPosture = (accountHealth, targets, center, searchHealth) => {")
-	end := strings.Index(script[start:], "\n    const renderQueue = (accountHealth, targets, center) => {")
+	start := strings.Index(script, "    const renderPosture = (")
+	end := strings.Index(script[start:], "\n    const renderQueue = (")
 	if start < 0 || end <= 0 {
 		t.Fatal("dashboard posture helper is missing")
 	}
@@ -421,6 +427,44 @@ func TestBusinessDashboardCollectionDistinguishesEmptyTargets(t *testing.T) {
 	} {
 		if !strings.Contains(body, behavior) {
 			t.Errorf("dashboard collection state missing %q", behavior)
+		}
+	}
+}
+
+func TestBusinessDashboardIncludesEvidenceIntegrity(t *testing.T) {
+	content, err := os.ReadFile("business.js")
+	if err != nil {
+		t.Fatalf("read business.js: %v", err)
+	}
+	script := string(content)
+	start := strings.Index(script, "  const initDashboard = () => {")
+	end := strings.Index(script[start:], "\n  const initGroups = () => {")
+	if start < 0 || end <= 0 {
+		t.Fatal("dashboard behavior is missing")
+	}
+	body := script[start : start+end]
+	for _, behavior := range []string{
+		`const hasEvidenceManifest = ["complete", "incomplete", "empty"].includes(evidenceState);`,
+		`const evidenceIncomplete = evidenceState === "incomplete" || incompleteBatches > 0;`,
+		`const evidenceManifestFetched = results[9]?.status === "fulfilled";`,
+		`evidenceManifestFetched,`,
+		`"证据缺口"`,
+		`"证据完整性不可用"`,
+		`"证据批次不完整"`,
+		`消息量不能直接解释为业务变化`,
+		`dashboard-queue-priority`,
+		`P${priority}`,
+	} {
+		if !strings.Contains(body, behavior) {
+			t.Errorf("dashboard evidence integrity behavior missing %q", behavior)
+		}
+	}
+	for _, forbidden := range []string{
+		`evidenceState === "empty" ? "完整性正常"`,
+		`!evidenceManifestFetched ? "empty"`,
+	} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("dashboard evidence integrity must not conflate empty or failed state: %q", forbidden)
 		}
 	}
 }

@@ -919,11 +919,25 @@
       icon.append(element("span", "icon icon-activity"));
       const copy = element("span", "dashboard-queue-copy");
       copy.append(element("strong", "", label), element("small", "", detail));
-      row.append(icon, copy, element("span", "icon icon-chevron-down dashboard-queue-arrow"));
+      const priorityLabel = element("span", "dashboard-queue-priority", `P${priority}`);
+      priorityLabel.title = `优先级 P${priority}`;
+      row.append(
+        icon,
+        copy,
+        priorityLabel,
+        element("span", "icon icon-chevron-down dashboard-queue-arrow"),
+      );
       return row;
     };
 
-    const renderPosture = (accountHealth, targets, center, searchHealth) => {
+    const renderPosture = (
+      accountHealth,
+      targets,
+      center,
+      searchHealth,
+      evidenceManifest,
+      evidenceManifestFetched,
+    ) => {
       const healthItems = itemsFrom(accountHealth);
       const hasHealth = healthItems !== null;
       const collectable = hasHealth
@@ -978,14 +992,35 @@
       const failedDeliveries = Number(center?.summary?.failed_deliveries) || 0;
       const hasNotificationCenter = center?.summary && typeof center.summary === "object";
       const searchDegraded = searchHealth?.needs_rebuild || searchHealth?.status === "degraded";
+      const evidenceState = evidenceManifestFetched
+        ? String(evidenceManifest?.data_state || "").toLowerCase()
+        : "";
+      const hasEvidenceManifest = ["complete", "incomplete", "empty"].includes(evidenceState);
+      const incompleteBatches = evidenceState === "incomplete"
+        ? (Array.isArray(evidenceManifest?.incomplete_batches)
+          ? evidenceManifest.incomplete_batches.length
+          : (Number(evidenceManifest?.partial_batches) || 0) +
+            (Number(evidenceManifest?.failed_batches) || 0))
+        : 0;
+      const evidenceIncomplete = evidenceState === "incomplete" || incompleteBatches > 0;
+      const evidenceEmpty = evidenceState === "empty";
+      const evidenceCopy = !hasEvidenceManifest
+        ? "完整性状态不可用"
+        : evidenceIncomplete
+          ? `${incompleteBatches} 个不完整批次；消息量不能直接解释为业务变化`
+          : evidenceEmpty
+            ? "近 7 天没有可核验证据"
+            : "完整性正常";
       const alertTone = failedDeliveries > 0
         ? "badge-red"
-        : searchDegraded
+        : evidenceIncomplete
+          ? "badge-red"
+          : searchDegraded
           ? "badge-orange"
           : pending > 0
             ? "badge-orange"
-            : hasNotificationCenter && searchHealth
-              ? "badge-green"
+            : hasNotificationCenter && searchHealth && hasEvidenceManifest
+              ? evidenceEmpty ? "badge-neutral" : "badge-green"
               : "badge-neutral";
       setPosture(
         "[data-dashboard-posture-alert-state]",
@@ -993,17 +1028,25 @@
           ? "不可用"
           : failedDeliveries > 0
             ? "通知失败"
+            : evidenceIncomplete
+              ? "证据缺口"
             : searchDegraded
               ? "索引降级"
               : pending > 0
                 ? "待处理"
-                : searchHealth
-                  ? "正常"
-                  : "部分可用",
+                : !hasEvidenceManifest
+                  ? "证据不可用"
+                  : evidenceEmpty
+                    ? "空范围"
+                    : searchHealth
+                      ? "正常"
+                      : "部分可用",
         alertTone,
         hasNotificationCenter
           ? `${pending} 个待处理告警 · ${failedDeliveries} 个投递失败${
             searchHealth ? ` · 搜索索引${searchDegraded ? "需要检查" : "正常"}` : " · 搜索索引状态不可用"
+          } · 证据${evidenceCopy}${
+            evidenceIncomplete ? "；请以异常批次详情为准" : ""
           }`
           : "通知中心接口暂时不可用。",
       );
@@ -1020,8 +1063,9 @@
         },
         {
           label: "告警与证据",
-          available: Boolean(hasNotificationCenter),
-          abnormal: pending + failedDeliveries + (searchDegraded ? 1 : 0),
+          available: Boolean(hasNotificationCenter && hasEvidenceManifest),
+          abnormal: pending + failedDeliveries + (searchDegraded ? 1 : 0) +
+            (evidenceIncomplete ? 1 : 0),
         },
       ];
       const unavailableSections = sections.filter((section) => !section.available);
@@ -1049,7 +1093,13 @@
       }
     };
 
-    const renderQueue = (accountHealth, targets, center) => {
+    const renderQueue = (
+      accountHealth,
+      targets,
+      center,
+      evidenceManifest,
+      evidenceManifestFetched,
+    ) => {
       const queue = root.querySelector("[data-dashboard-queue]");
       if (!queue) {
         return;
@@ -1110,6 +1160,30 @@
           2,
         ));
       }
+      const evidenceState = evidenceManifestFetched
+        ? String(evidenceManifest?.data_state || "").toLowerCase()
+        : "";
+      if (!evidenceManifestFetched || !["complete", "incomplete", "empty"].includes(evidenceState)) {
+        items.push(queueItem(
+          "证据完整性不可用",
+          "当前无法核验近 7 天证据批次；消息量不能直接解释为业务变化",
+          "/reports",
+          "stat-orange",
+          3,
+        ));
+      } else if (evidenceState === "incomplete") {
+        const incompleteBatches = Array.isArray(evidenceManifest?.incomplete_batches)
+          ? evidenceManifest.incomplete_batches.length
+          : (Number(evidenceManifest?.partial_batches) || 0) +
+            (Number(evidenceManifest?.failed_batches) || 0);
+        items.push(queueItem(
+          "证据批次不完整",
+          `${incompleteBatches || "部分"} 个批次存在缺口；消息量不能直接解释为业务变化`,
+          "/reports",
+          "stat-red",
+          2,
+        ));
+      }
       const pending = Number(center?.summary?.pending_alerts) || 0;
       if (pending > 0) {
         items.push(queueItem(
@@ -1150,6 +1224,7 @@
           api("/api/v1/monitor/targets"),
           api("/api/v1/monitor/notifications"),
           api("/api/v1/search/health"),
+          api("/api/v1/evidence/manifest?days=7"),
         ]);
         const value = (index, fallback = null) => (
           results[index]?.status === "fulfilled" ? results[index].value : fallback
@@ -1166,6 +1241,8 @@
         const targets = value(6, null);
         const center = value(7);
         const searchHealth = value(8);
+        const evidenceManifest = value(9);
+        const evidenceManifestFetched = results[9]?.status === "fulfilled";
         const accountCount = Number(dashboard.account_count) || 0;
         const onlineCount = Number(dashboard.online_count) || 0;
         const monitorCount = Number(dashboard.monitor_count) || 0;
@@ -1192,8 +1269,21 @@
         setText("[data-dashboard-service]", serviceStatus === "ok" ? "服务运行正常" : `服务${healthLabel}`, root);
         setText("[data-dashboard-health]", healthLabel, root);
         setText("[data-dashboard-telegram]", dashboard.telegram_ready ? "已配置" : "未配置", root);
-        renderPosture(accountHealth, targets, center, searchHealth);
-        renderQueue(accountHealth, targets, center);
+        renderPosture(
+          accountHealth,
+          targets,
+          center,
+          searchHealth,
+          evidenceManifest,
+          evidenceManifestFetched,
+        );
+        renderQueue(
+          accountHealth,
+          targets,
+          center,
+          evidenceManifest,
+          evidenceManifestFetched,
+        );
 
         const accountTask = root.querySelector("[data-dashboard-account-task]");
         if (accountTask) {

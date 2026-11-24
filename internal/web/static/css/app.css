@@ -976,6 +976,20 @@ a {
   white-space: nowrap;
 }
 
+.dashboard-queue-priority {
+  min-width: 32px;
+  flex: 0 0 auto;
+  padding: 2px 5px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+}
+
 .dashboard-queue-arrow {
   width: 14px;
   height: 14px;
