@@ -317,7 +317,7 @@ func buildCollectionTimeline(
 	detail CollectionBatchDetail,
 	listener AccountListenerHealth,
 ) []CollectionTimelineEvent {
-	items := make([]CollectionTimelineEvent, 0, 9+len(detail.Alerts))
+	items := make([]CollectionTimelineEvent, 0, 10+len(detail.Alerts))
 	connectionState := AccountCapabilityNotApplicable
 	connectionDetail := "未建立实时监听；周期轮询仍负责补漏"
 	if listener.Connected {
@@ -362,6 +362,21 @@ func buildCollectionTimeline(
 			At: &detail.FinishedAt, Detail: detailText, Recorded: true,
 		})
 	}
+	checkpointState := AccountCapabilityHealthy
+	checkpointDetail := fmt.Sprintf("checkpoint 从 %d 前移到 %d",
+		detail.CheckpointBefore, detail.CheckpointAfter)
+	switch {
+	case detail.Status == "failed" || detail.Status == "failure_window":
+		checkpointState = AccountCapabilityUnavailable
+		checkpointDetail = fmt.Sprintf("采集失败，checkpoint 保持 %d，未推进", detail.CheckpointBefore)
+	case detail.CheckpointAfter <= detail.CheckpointBefore:
+		checkpointState = AccountCapabilityNotApplicable
+		checkpointDetail = "本批次没有新的 checkpoint 前移"
+	}
+	items = append(items, CollectionTimelineEvent{
+		Code: "checkpoint", Label: "Checkpoint 前移", State: checkpointState,
+		At: &detail.FinishedAt, Detail: checkpointDetail, Recorded: true,
+	})
 	evidenceState := AccountCapabilityHealthy
 	evidenceDetail := fmt.Sprintf("%d 个证据事件（序列 %d — %d）",
 		detail.EventCount, detail.EvidenceFirstSequence, detail.EvidenceLastSequence)
@@ -377,20 +392,9 @@ func buildCollectionTimeline(
 		Code: "evidence", Label: "证据写入", State: evidenceState, At: evidenceAt,
 		Detail: evidenceDetail, Recorded: true,
 	})
-	checkpointState := AccountCapabilityHealthy
-	checkpointDetail := fmt.Sprintf("checkpoint 从 %d 前移到 %d",
-		detail.CheckpointBefore, detail.CheckpointAfter)
-	switch {
-	case detail.Status == "failed" || detail.Status == "failure_window":
-		checkpointState = AccountCapabilityUnavailable
-		checkpointDetail = "采集失败，checkpoint 未推进"
-	case detail.CheckpointAfter <= detail.CheckpointBefore:
-		checkpointState = AccountCapabilityNotApplicable
-		checkpointDetail = "本批次没有新的 checkpoint 前移"
-	}
 	items = append(items, CollectionTimelineEvent{
-		Code: "checkpoint", Label: "Checkpoint", State: checkpointState,
-		At: &detail.FinishedAt, Detail: checkpointDetail, Recorded: true,
+		Code: "current_checkpoint", Label: "当前 Checkpoint", State: currentCheckpointState(detail),
+		Detail: currentCheckpointDetail(detail), Recorded: true,
 	})
 	items = append(items, CollectionTimelineEvent{
 		Code: "index", Label: "全文索引", State: detail.IndexState,
@@ -440,7 +444,72 @@ func buildCollectionTimeline(
 			})
 		}
 	}
+	completionState, completionDetail := batchCompletionSummary(detail)
+	items = append(items, CollectionTimelineEvent{
+		Code: "batch_finished", Label: "批次完成", State: completionState,
+		At: &detail.FinishedAt, Detail: completionDetail, Recorded: true,
+	})
 	return items
+}
+
+func currentCheckpointState(detail CollectionBatchDetail) string {
+	switch {
+	case detail.CheckpointCurrent == nil:
+		return AccountCapabilityNotApplicable
+	case *detail.CheckpointCurrent < detail.CheckpointAfter:
+		return AccountCapabilityDegraded
+	case detail.CheckpointFailures > 0 || detail.CheckpointBacklog || detail.CheckpointError != "":
+		return AccountCapabilityDegraded
+	default:
+		return AccountCapabilityHealthy
+	}
+}
+
+func currentCheckpointDetail(detail CollectionBatchDetail) string {
+	if detail.CheckpointCurrent == nil {
+		return "当前没有该会话的 checkpoint；目标可能已移除，历史批次仍保留"
+	}
+	text := fmt.Sprintf("当前账本位于 %d，该批次结束于 %d", *detail.CheckpointCurrent, detail.CheckpointAfter)
+	if *detail.CheckpointCurrent > detail.CheckpointAfter {
+		text += "；之后已有新批次推进"
+	} else if *detail.CheckpointCurrent < detail.CheckpointAfter {
+		text += "；当前账本落后于该批次，需检查重放或修复状态"
+	} else {
+		text += "；与该批次结束位置一致"
+	}
+	if detail.CheckpointFailures > 0 {
+		text += fmt.Sprintf("；连续失败 %d 次", detail.CheckpointFailures)
+	}
+	if detail.CheckpointBacklog {
+		text += "；仍检测到历史积压"
+	}
+	if detail.CheckpointError != "" {
+		text += "；最近错误：" + detail.CheckpointError
+	}
+	return text
+}
+
+func batchCompletionSummary(detail CollectionBatchDetail) (string, string) {
+	duration := detail.FinishedAt.Sub(detail.StartedAt)
+	if duration < 0 {
+		duration = 0
+	}
+	base := fmt.Sprintf("批次状态结束；读取 %d 条，写入 %d 个证据事件，耗时 %s",
+		detail.FetchedCount, detail.EventCount, duration.Round(time.Millisecond))
+	switch detail.Status {
+	case "completed":
+		return AccountCapabilityHealthy, base
+	case "partial":
+		return AccountCapabilityDegraded, base + "；采集范围未完整结束"
+	case "failed", "failure_window":
+		reason := detail.Error
+		if reason == "" {
+			reason = "采集失败"
+		}
+		return AccountCapabilityUnavailable, base + "；" + reason
+	default:
+		return AccountCapabilityDegraded, base + "；批次状态未知"
+	}
 }
 
 func collectionIndexStatus(expected, indexed int) (string, string) {

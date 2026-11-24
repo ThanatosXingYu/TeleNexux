@@ -526,8 +526,9 @@ WHERE alert_id = ?`,
 		}
 	}
 	for _, code := range []string{
-		"listener", "batch_started", "read_range", "evidence",
-		"checkpoint", "index", "notification",
+		"listener", "batch_started", "read_range", "checkpoint",
+		"current_checkpoint", "evidence", "index", "notification",
+		"batch_finished",
 	} {
 		if !slices.Contains(codes, code) {
 			t.Errorf("timeline missing stage %q: %v", code, codes)
@@ -537,6 +538,17 @@ WHERE alert_id = ?`,
 	for _, event := range detail.Timeline {
 		if event.Code == "notification" {
 			notificationAt = event.At
+		}
+		if event.Code == "checkpoint" &&
+			(!strings.Contains(event.Detail, "101") || event.State != AccountCapabilityHealthy) {
+			t.Fatalf("completed batch checkpoint stage = %+v", event)
+		}
+		if event.Code == "current_checkpoint" && !strings.Contains(event.Detail, "一致") {
+			t.Fatalf("current checkpoint stage = %+v", event)
+		}
+		if event.Code == "batch_finished" &&
+			(event.State != AccountCapabilityHealthy || event.At == nil) {
+			t.Fatalf("completed batch finish stage = %+v", event)
 		}
 	}
 	if notificationAt == nil || detail.Alerts[0].DeliveredAt == nil ||
@@ -569,6 +581,7 @@ WHERE alert_id = ?`,
 	}
 	foundFailure := false
 	foundReadFailure := false
+	foundCompletionFailure := false
 	for _, event := range failed.Timeline {
 		if event.Code == "checkpoint" && event.State == AccountCapabilityUnavailable {
 			foundFailure = true
@@ -578,12 +591,64 @@ WHERE alert_id = ?`,
 			strings.Contains(event.Detail, "读取未完成") {
 			foundReadFailure = true
 		}
+		if event.Code == "batch_finished" &&
+			event.State == AccountCapabilityUnavailable &&
+			strings.Contains(event.Detail, "Telegram unavailable") {
+			foundCompletionFailure = true
+		}
 	}
 	if !foundFailure {
 		t.Fatalf("failed batch timeline did not block checkpoint: %+v", failed.Timeline)
 	}
 	if !foundReadFailure {
 		t.Fatalf("failed batch timeline marked the read stage as complete: %+v", failed.Timeline)
+	}
+	if !foundCompletionFailure {
+		t.Fatalf("failed batch timeline did not explain the failure at completion: %+v", failed.Timeline)
+	}
+}
+
+func TestCollectionBatchTimelineDistinguishesHistoricalAndCurrentCheckpoint(t *testing.T) {
+	now := time.Date(2026, 11, 24, 9, 30, 0, 0, time.UTC)
+	finishedAt := now.Add(2 * time.Second)
+	lagging := 99
+	detail := CollectionBatchDetail{
+		BatchID:           "historical-batch",
+		Source:            "scheduler",
+		Status:            "completed",
+		StartedAt:         now,
+		FinishedAt:        finishedAt,
+		FetchedCount:      2,
+		EventCount:        2,
+		CheckpointBefore:  98,
+		CheckpointAfter:   101,
+		CheckpointCurrent: &lagging,
+		IndexState:        AccountCapabilityHealthy,
+		IndexDetail:       "2 / 2 条消息已有搜索投影",
+	}
+	timeline := buildCollectionTimeline(detail, AccountListenerHealth{})
+	var current CollectionTimelineEvent
+	for _, event := range timeline {
+		if event.Code == "current_checkpoint" {
+			current = event
+		}
+	}
+	if current.State != AccountCapabilityDegraded ||
+		!strings.Contains(current.Detail, "当前账本位于 99") ||
+		!strings.Contains(current.Detail, "落后于该批次") {
+		t.Fatalf("lagging current checkpoint = %+v", current)
+	}
+
+	detail.CheckpointCurrent = nil
+	timeline = buildCollectionTimeline(detail, AccountListenerHealth{})
+	for _, event := range timeline {
+		if event.Code == "current_checkpoint" {
+			current = event
+		}
+	}
+	if current.State != AccountCapabilityNotApplicable ||
+		!strings.Contains(current.Detail, "没有该会话的 checkpoint") {
+		t.Fatalf("missing current checkpoint = %+v", current)
 	}
 }
 

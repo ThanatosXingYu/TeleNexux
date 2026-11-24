@@ -1986,6 +1986,13 @@
         ["来源", detail.source || "未记录"],
         ["状态", batchStatusLabel(detail.status)],
         ["读取范围", `checkpoint ${detail.checkpoint_before} → ${detail.checkpoint_after}`],
+        ["当前 Checkpoint", detail.checkpoint_current === null || detail.checkpoint_current === undefined
+          ? "当前没有该会话的 checkpoint；目标可能已移除，历史批次仍保留"
+          : `当前账本 ${detail.checkpoint_current}；${Number(detail.checkpoint_current) === Number(detail.checkpoint_after)
+            ? "与该批次结束位置一致"
+            : Number(detail.checkpoint_current) > Number(detail.checkpoint_after)
+              ? "之后已有新批次推进"
+              : "当前账本落后于该批次，需检查重放或修复状态"}`],
         ["读取结果", `${detail.fetched_count} 条消息 · ${detail.event_count} 个证据事件 · ${detail.inserted_count} 条新投影`],
         ["证据序列", detail.evidence_first_sequence || detail.evidence_last_sequence
           ? `${detail.evidence_first_sequence} — ${detail.evidence_last_sequence}`
@@ -2011,6 +2018,7 @@
         const line = document.createElement("li");
         line.className = "collection-timeline-item";
         line.dataset.state = item.state || "not_applicable";
+        line.dataset.phase = item.code || "unknown";
         const marker = element("span", "collection-timeline-marker");
         marker.setAttribute("aria-hidden", "true");
         const copy = element("div", "collection-timeline-copy");
