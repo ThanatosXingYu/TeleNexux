@@ -81,9 +81,18 @@
 <section class="card">
   <div class="card-header">
     <h2>索引结果</h2>
-    <span class="muted" data-message-total>正在读取...</span>
+    <div class="message-result-tools">
+      <span class="muted" data-message-total>正在读取...</span>
+      <label class="inline-filter">
+        <span>密度</span>
+        <select data-message-density>
+          <option value="standard">标准</option>
+          <option value="compact">紧凑</option>
+        </select>
+      </label>
+    </div>
   </div>
-  <div class="business-table-wrap" data-messages-wrap hidden>
+  <div class="business-table-wrap" data-messages-wrap data-density="standard" hidden>
     <table class="business-table">
       <thead><tr><th>时间</th><th>账号</th><th>会话</th><th>发送者</th><th>消息内容</th><th>操作</th></tr></thead>
       <tbody data-messages-body></tbody>

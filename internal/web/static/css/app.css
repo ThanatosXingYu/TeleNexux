@@ -2171,6 +2171,28 @@ a {
   white-space: nowrap;
 }
 
+.business-message-preview mark {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: #ffe58f;
+  color: inherit;
+}
+
+.message-result-tools {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.business-table-wrap[data-density="compact"] .business-table th,
+.business-table-wrap[data-density="compact"] .business-table td {
+  padding-block: 6px;
+}
+
+.business-table-wrap[data-density="compact"] .business-message-preview {
+  max-width: 720px;
+}
+
 .business-compact-list,
 .business-list,
 .business-check-list,
@@ -6072,6 +6094,12 @@ a {
   .saved-view-note {
     margin-left: 0;
     padding-bottom: 0;
+  }
+
+  .message-result-tools {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
   }
 
   .business-filter-form .field:first-child {

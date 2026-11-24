@@ -833,6 +833,23 @@ textarea:focus-visible {
   transform: translateX(-50%);
 }
 
+.tg-return-filter {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 15px;
+  background: rgba(54, 133, 250, 0.14);
+  color: #8bc1ff;
+  font-size: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.tg-return-filter:hover {
+  background: rgba(54, 133, 250, 0.24);
+}
+
 .tg-peer-heading {
   display: flex;
   align-items: center;
@@ -1856,6 +1873,11 @@ textarea:focus-visible {
   .tg-thread-header {
     top: 0;
     width: 100%;
+  }
+
+  .tg-return-filter {
+    padding-inline: 8px;
+    font-size: 11px;
   }
 
   .tg-peer-heading {

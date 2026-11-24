@@ -2914,11 +2914,13 @@
     const viewName = document.querySelector("[data-message-view-name]");
     const viewSave = document.querySelector("[data-message-view-save]");
     const viewDelete = document.querySelector("[data-message-view-delete]");
+    const densitySelect = document.querySelector("[data-message-density]");
     const indexState = document.querySelector("[data-search-index-state]");
     const indexError = document.querySelector("[data-search-index-error]");
     const rebuildButton = document.querySelector("[data-search-index-rebuild]");
     const storageKey = `telenexus.messages.views.v1:${viewOwner}`;
     const sessionKey = `telenexus.messages.last-filter.v1:${viewOwner}`;
+    const densityKey = `telenexus.messages.density.v1:${viewOwner}`;
     let offset = 0;
     let total = 0;
     let requestID = 0;
@@ -2983,6 +2985,56 @@
           field.value = String(filter[key] || "");
         }
       }
+    };
+
+    const applyDensity = (value) => {
+      const density = value === "compact" ? "compact" : "standard";
+      if (densitySelect) {
+        densitySelect.value = density;
+      }
+      if (wrap) {
+        wrap.dataset.density = density;
+      }
+    };
+
+    const restoreDensity = () => {
+      let density = "standard";
+      try {
+        density = window.localStorage.getItem(densityKey) || "standard";
+      } catch {
+        // Local storage may be disabled by the browser.
+      }
+      applyDensity(density);
+    };
+
+    const renderHighlightedText = (value, query) => {
+      const text = String(value || "空消息");
+      const needle = String(query || "").trim();
+      const preview = element("span", "business-message-preview");
+      if (!needle) {
+        preview.textContent = text;
+        return preview;
+      }
+      const lowerText = text.toLocaleLowerCase();
+      const lowerNeedle = needle.toLocaleLowerCase();
+      let cursor = 0;
+      let match = lowerText.indexOf(lowerNeedle);
+      if (match < 0) {
+        preview.textContent = text;
+        return preview;
+      }
+      while (match >= 0) {
+        if (match > cursor) {
+          preview.append(document.createTextNode(text.slice(cursor, match)));
+        }
+        preview.append(element("mark", "", text.slice(match, match + needle.length)));
+        cursor = match + needle.length;
+        match = lowerText.indexOf(lowerNeedle, cursor);
+      }
+      if (cursor < text.length) {
+        preview.append(document.createTextNode(text.slice(cursor)));
+      }
+      return preview;
     };
 
     const rememberSessionFilter = () => {
@@ -3090,6 +3142,7 @@
         }
         const items = Array.isArray(payload?.items) ? payload.items : [];
         total = Number(payload?.total) || 0;
+        const queryText = filterState().q;
         const accountMap = accountMapFrom(accounts);
         body?.replaceChildren(...items.map((message) => {
           const row = document.createElement("tr");
@@ -3097,7 +3150,7 @@
           appendCell(row, accountLabel(accountMap.get(Number(message.account_id))) || `账号 ${message.account_id}`);
           appendCell(row, `${message.peer_title || peerLabels[message.peer_type] || "会话"} · ${peerLabels[message.peer_type] || message.peer_type}`);
           appendCell(row, message.sender || "未知发送者");
-          const text = element("span", "business-message-preview", message.text || "空消息");
+          const text = renderHighlightedText(message.text, queryText);
           appendCell(row, text);
           const actionCell = document.createElement("td");
           if (Number(message.account_id) > 0) {
@@ -3105,6 +3158,7 @@
             const target = new URLSearchParams({
               chat: `${message.peer_type || "user"}:${message.peer_id}`,
               message: String(message.message_id),
+              from: "/messages",
             });
             locate.href = `/accounts/${encodeURIComponent(message.account_id)}/web?${target}`;
             actionCell.append(locate);
@@ -3213,6 +3267,15 @@
     });
     document.querySelector("[data-search-index-refresh]")
       ?.addEventListener("click", loadIndexHealth);
+    densitySelect?.addEventListener("change", () => {
+      const density = densitySelect.value === "compact" ? "compact" : "standard";
+      applyDensity(density);
+      try {
+        window.localStorage.setItem(densityKey, density);
+      } catch {
+        showToast("浏览器无法保存密度偏好");
+      }
+    });
     rebuildButton?.addEventListener("click", async () => {
       rebuildButton.disabled = true;
       showNotice(indexError);
@@ -3229,6 +3292,7 @@
       }
     });
     loadIndexHealth();
+    restoreDensity();
     restoreSessionFilter();
     loadSavedViews();
     loadAccounts()

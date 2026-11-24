@@ -31,6 +31,7 @@
     conversationAvatar: root.querySelector("[data-conversation-avatar]"),
     conversationTitle: root.querySelector("[data-conversation-title]"),
     conversationMeta: root.querySelector("[data-conversation-meta]"),
+    returnFilter: root.querySelector("[data-return-filter]"),
     stickyDate: root.querySelector("[data-sticky-date]"),
     stickyDateLabel: root.querySelector("[data-sticky-date-label]"),
     messageScroll: root.querySelector("[data-message-scroll]"),
@@ -193,6 +194,14 @@
   };
 
   const reloginURL = `/accounts?relogin=${encodeURIComponent(accountID)}`;
+
+  const showReturnFilter = () => {
+    if (!elements.returnFilter) {
+      return;
+    }
+    const from = new URLSearchParams(window.location.search).get("from");
+    elements.returnFilter.hidden = from !== "/messages";
+  };
 
   const showReloginAction = () => {
     if (!elements.reloginAccount) {
@@ -2742,6 +2751,7 @@
   root.querySelector("[data-back-to-list]")?.addEventListener("click", () => {
     root.dataset.mobileView = "list";
   });
+  showReturnFilter();
   root.querySelector("[data-open-list]")?.addEventListener("click", () => {
     root.dataset.mobileView = "list";
   });
