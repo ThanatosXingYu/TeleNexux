@@ -179,6 +179,23 @@
     }
   };
 
+  const renderOperationExplanation = (root, explanation) => {
+    if (!root) {
+      return;
+    }
+    const details = {
+      happened: explanation?.happened || "",
+      impact: explanation?.impact || "",
+      trust: explanation?.trust || "",
+      next: explanation?.next || "",
+    };
+    Object.entries(details).forEach(([key, value]) => {
+      setText(`[data-explanation-${key}]`, value, root);
+    });
+    root.dataset.tone = explanation?.tone || "warning";
+    root.toggleAttribute("hidden", !Object.values(details).some(Boolean));
+  };
+
   const accountLabel = (account) => (
     account?.display_name || account?.username || formatPhone(account?.phone_number)
   );
@@ -825,6 +842,26 @@
           : unavailable ? `静默：${unavailable}。告警仍可在站内查看。` : "";
         note.hidden = !note.textContent;
       }
+      renderOperationExplanation(
+        document.querySelector("[data-notification-explanation]"),
+        Number(data.failed_deliveries) > 0
+          ? {
+            happened: `${Number(data.failed_deliveries) || 0} 条通知投递最终失败${Number(data.queued_deliveries) > 0 ? `，另有 ${Number(data.queued_deliveries) || 0} 条仍在排队` : ""}。`,
+            impact: "受影响的是外部通知送达；对应告警仍保留在站内通知中心和告警记录中。",
+            trust: "站内告警和采集证据仍可供核查；不能把外部渠道未收到当作未发生告警。",
+            next: "打开投递失败的告警检查渠道配置；可重试的记录会提供“重新排队”入口。",
+            tone: "danger",
+          }
+          : Number(data.queued_deliveries) > 0
+            ? {
+              happened: `${Number(data.queued_deliveries) || 0} 条通知仍在等待投递。`,
+              impact: "外部渠道可能暂时没有收到这些告警，但站内告警仍可查看。",
+              trust: "当前告警数据可信；尚未完成的是外部投递阶段。",
+              next: "等待后台重试，或在告警记录中核对下次投递时间。",
+              tone: "warning",
+            }
+            : null,
+      );
     };
 
     const load = async () => {
@@ -857,6 +894,16 @@
           note.hidden = true;
         }
         showNotice(error, requestError.message, true);
+        renderOperationExplanation(
+          document.querySelector("[data-notification-explanation]"),
+          {
+            happened: `通知中心读取失败：${requestError.message}`,
+            impact: "当前无法确认待处理告警、排队投递和最终失败数量。",
+            trust: "不能根据空面板判断没有告警；已有站内记录仍以告警页面为准。",
+            next: "稍后重新打开通知中心，或直接打开告警记录页面核对。",
+            tone: "danger",
+          },
+        );
       } finally {
         loading = false;
       }
@@ -3189,6 +3236,9 @@
 
     const renderIndexHealth = (health) => {
       const healthy = health?.status === "healthy" && health?.integrity_ok;
+      const missing = Number(health?.missing_count) || 0;
+      const orphans = Number(health?.orphan_count) || 0;
+      const deleted = Number(health?.deleted_indexed_count) || 0;
       if (indexState) {
         indexState.className = healthy ? "badge badge-blue" : "badge badge-red";
         indexState.textContent = healthy ? "索引一致" : "需要重建";
@@ -3208,9 +3258,23 @@
       const detail = health?.integrity_error || health?.last_rebuild_error || "";
       showNotice(
         indexError,
-        detail || (healthy ? "" : "全文索引与消息投影不一致，请执行重建。"),
+        detail || (healthy ? "" : "全文索引与消息投影不一致；可按下方说明处理。"),
         !healthy,
       );
+      const explanation = document.querySelector("[data-search-index-explanation]");
+      if (healthy) {
+        renderOperationExplanation(explanation);
+        return;
+      }
+      renderOperationExplanation(explanation, {
+        happened: detail || `索引检查发现 ${missing} 条缺失文档和 ${orphans} 条孤立文档。`,
+        impact: `消息检索可能漏掉 ${missing} 条可搜索消息${
+          orphans ? `，并有 ${orphans} 条索引记录找不到对应消息` : ""
+        }${deleted ? `；另有 ${deleted} 条已删除消息仍保留索引文档` : ""}。`,
+        trust: "追加式证据事件、原始消息和内容哈希不受全文索引问题影响；受影响的是检索投影，不是证据本身。",
+        next: "确认异常数量后执行重建；重建只刷新全文索引，不会修改证据事件数量、正文、批次或内容哈希。",
+        tone: "danger",
+      });
     };
 
     const loadIndexHealth = async () => {
@@ -3222,6 +3286,16 @@
           indexState.textContent = "状态不可用";
         }
         showNotice(indexError, requestError.message, true);
+        renderOperationExplanation(
+          document.querySelector("[data-search-index-explanation]"),
+          {
+            happened: `搜索索引健康检查失败：${requestError.message}`,
+            impact: "当前无法确认全文索引是否与消息投影一致，搜索结果可能缺失或过期。",
+            trust: "无法确认的是检索索引状态；没有证据表明追加式证据事件或内容哈希已经变化。",
+            next: "先重新检查索引；如果检查恢复且仍提示不一致，再执行重建。不要依据当前搜索结果得出完整结论。",
+            tone: "danger",
+          },
+        );
       }
     };
 
@@ -3827,6 +3901,16 @@
         setText("[data-report-total]", "—");
         setText("[data-report-change]", "当前周期与上一周期均无法读取，请重试。");
         renderCollectionIntegrity(null, "unavailable");
+        renderOperationExplanation(
+          document.querySelector("[data-report-integrity-explanation]"),
+          {
+            happened: `报表读取失败：${requestError.message}`,
+            impact: "当前周期与上一周期的消息量、账号分布和采集完整性都无法读取。",
+            trust: "当前页面不能证明消息为空，也不能证明采集完整；上一轮结果已被清除。",
+            next: "重试报表；如果持续失败，先到采集健康页检查批次状态和失败窗口。",
+            tone: "danger",
+          },
+        );
         const accountList = document.querySelector("[data-report-accounts]");
         accountList?.replaceChildren(createEmptyCopy("账号分布暂时无法读取，请重试。"));
         chart.replaceChildren(createEmptyCopy("报表读取失败，请检查采集状态后重试。"));
@@ -4028,6 +4112,28 @@
       "[data-report-last-incomplete]",
       collection?.last_incomplete_at ? formatDate(collection.last_incomplete_at) : "无",
     );
+    const explanation = document.querySelector("[data-report-integrity-explanation]");
+    if (state === "normal") {
+      renderOperationExplanation(explanation);
+    } else if (state === "empty") {
+      renderOperationExplanation(explanation, {
+        happened: "所选时间范围内没有采集批次。",
+        impact: "当前没有足够的采集依据来解释消息量变化。",
+        trust: "空状态不等于确认没有消息；只能说明这段时间没有可核验的采集批次。",
+        next: "先启用或运行监控采集，再回来比较周期数据。",
+        tone: "warning",
+      });
+    } else {
+      renderOperationExplanation(explanation, {
+        happened: `本周期有 ${Number(collection?.partial_batches) || 0} 个部分完成批次、${Number(collection?.failed_batches) || 0} 个永久失败批次和 ${Number(collection?.failure_windows) || 0} 个失败窗口。`,
+        impact: `影响 ${Number(collection?.affected_targets) || 0} 个采集目标；图上标记为不完整的日期可能缺少消息。`,
+        trust: "已有消息仍可查看，但当前趋势不能直接解释为业务量变化，也不能把缺少的消息当作不存在。",
+        next: state === "gap"
+          ? "先查看失败窗口的尝试次数和下次重试时间，再核对批次时间线是否已追平。"
+          : "打开异常批次时间线，确认失败阶段并完成补采后再比较趋势。",
+        tone: state === "partial" ? "warning" : "danger",
+      });
+    }
   };
 
   const initCases = () => {

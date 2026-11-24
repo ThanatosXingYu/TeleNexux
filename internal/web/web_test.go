@@ -165,6 +165,8 @@ func TestBusinessPagesExposeRealDataControls(t *testing.T) {
 			"data-message-view-delete",
 			"data-search-index-state",
 			"data-search-index-rebuild",
+			"data-search-index-explanation",
+			"data-explanation-trust",
 		},
 		"/correlations": {
 			"data-correlation-list",
@@ -195,6 +197,7 @@ func TestBusinessPagesExposeRealDataControls(t *testing.T) {
 			"data-report-table-body",
 			"data-report-change",
 			"data-report-integrity-state",
+			"data-report-integrity-explanation",
 			"data-report-batch-count",
 			"data-report-partial-batches",
 			"data-report-failed-batches",

@@ -5688,6 +5688,43 @@ a {
   display: none !important;
 }
 
+.operation-explanation {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid #ffe58f;
+  border-left: 4px solid #faad14;
+  border-radius: 6px;
+  background: #fffbe6;
+}
+
+.operation-explanation[data-tone="danger"] {
+  border-color: #ffccc7;
+  border-left-color: #cf1322;
+  background: #fff1f0;
+}
+
+.operation-explanation > div {
+  min-width: 0;
+}
+
+.operation-explanation strong {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.operation-explanation p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 991px) {
   .dashboard-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -5745,6 +5782,12 @@ a {
 
   .chat-workspace {
     grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 680px) {
+  .operation-explanation {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
