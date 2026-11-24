@@ -73,6 +73,10 @@
     deleteError: root.querySelector("[data-delete-error]"),
     toast: root.querySelector("[data-toast]"),
   };
+  const profileDirty = elements.profileForm
+    ? window.TeleNexusDirty?.register(elements.profileForm)
+    : null;
+  profileDirty?.setActive(false);
 
   const maxCachedMessagesPerChat = 150;
   const maxCachedChats = 64;
@@ -852,9 +856,15 @@
     }
   };
 
-  const updateProfile = (chat) => {
+  const updateProfile = (chat, options = {}) => {
     if (!chat) {
       return;
+    }
+    if (!options.keepProfileEditor && !elements.profileForm?.hidden && profileDirty?.hasDirty()) {
+      return;
+    }
+    if (!options.keepProfileEditor) {
+      profileDirty?.deactivate();
     }
     applyAvatar(
       elements.profileAvatar,
@@ -966,6 +976,10 @@
     if (elements.profileHeading) {
       elements.profileHeading.textContent = target?.kind === "current" ? "个人资料" : "聊天信息";
     }
+    if (!elements.profileForm?.hidden && !profileDirty?.hasDirty()) {
+      profileDirty?.setActive(false);
+      elements.profileForm.setAttribute("hidden", "");
+    }
     if (elements.profileNote) {
       elements.profileNote.textContent = target?.kind === "current"
         ? "这里显示当前已授权账号的 Telegram 资料，可修改名称、用户名和简介。"
@@ -975,7 +989,6 @@
       "hidden",
       !profile.can_edit || !hasPermission("account:write"),
     );
-    elements.profileForm?.setAttribute("hidden", "");
     showNotice(elements.profileError, "");
   };
 
@@ -990,6 +1003,10 @@
 
   const failProfile = (target, message) => {
     if (profileTargetKey(target) !== profileTargetKey(state.profileTarget)) {
+      return;
+    }
+    if (!elements.profileForm?.hidden && profileDirty?.hasDirty()) {
+      showNotice(elements.profileError, message);
       return;
     }
     if (elements.profileStatus) {
@@ -1015,9 +1032,25 @@
       showToast("正在确认真实授权状态，请稍后再查看资料");
       return;
     }
+    const targetKey = profileTargetKey(target);
+    const editingOtherTarget = !elements.profileForm?.hidden &&
+      profileDirty?.hasDirty() &&
+      targetKey !== profileTargetKey(state.profileTarget);
+    if (editingOtherTarget && !profileDirty?.confirmLeave()) {
+      return;
+    }
+    if (editingOtherTarget) {
+      profileDirty?.deactivate();
+      elements.profileForm?.setAttribute("hidden", "");
+      elements.profileNote?.removeAttribute("hidden");
+    }
     const requestID = ++state.profileRequest;
     state.profileTarget = target;
     setProfileOpen(true);
+    if (!elements.profileForm?.hidden && !profileDirty?.hasDirty()) {
+      profileDirty?.setActive(false);
+      elements.profileForm.setAttribute("hidden", "");
+    }
     if (elements.profileStatus) {
       elements.profileStatus.textContent = target.kind === "current"
         ? "当前账号"
@@ -1058,12 +1091,14 @@
     ) {
       return;
     }
+    elements.profileForm.reset();
     elements.profileForm.elements.namedItem("first_name").value = state.profile.first_name || "";
     elements.profileForm.elements.namedItem("last_name").value = state.profile.last_name || "";
     elements.profileForm.elements.namedItem("username").value = state.profile.username
       ? `@${state.profile.username}`
       : "";
     elements.profileForm.elements.namedItem("bio").value = state.profile.bio || "";
+    profileDirty?.setActive(true);
     elements.profileForm.removeAttribute("hidden");
     elements.profileNote?.setAttribute("hidden", "");
     showNotice(elements.profileError, "");
@@ -1073,6 +1108,18 @@
   const selectChat = (chat, options = {}) => {
     if (!chat) {
       return;
+    }
+    const switchingChat = state.selectedChat &&
+      (state.selectedChat.id || `${state.selectedChat.type}:${state.selectedChat.peer_id}`) !==
+        (chat.id || `${chat.type}:${chat.peer_id}`);
+    if (switchingChat &&
+        !elements.profileForm?.hidden &&
+        !profileDirty?.confirmLeave()) {
+      updateSelectedChatRow();
+      return;
+    }
+    if (switchingChat && !elements.profileForm?.hidden) {
+      profileDirty?.deactivate();
     }
     const keepProfileOpen = Boolean(
       options.keepProfileOpen &&
@@ -1085,7 +1132,7 @@
       state.selectedChat = chat;
       updateSelectedChatRow();
       if (keepProfileOpen) {
-        updateProfile(state.selectedChat);
+        updateProfile(state.selectedChat, {keepProfileEditor: true});
         setProfileOpen(true);
       }
       return;
@@ -1151,7 +1198,7 @@
       showNotice(elements.messagesError, "正在确认真实授权状态，暂不发起 Telegram 请求。");
     }
     if (keepProfileOpen) {
-      updateProfile(state.selectedChat);
+      updateProfile(state.selectedChat, {keepProfileEditor: true});
       setProfileOpen(true);
     }
   };
@@ -2599,6 +2646,10 @@
 
   const markAccountUnavailable = (reason) => {
     const message = String(reason || "该账号当前不可用，请重新登录后再查看会话");
+    if (!elements.profileForm?.hidden && !profileDirty?.confirmLeave()) {
+      return;
+    }
+    profileDirty?.deactivate();
     state.account = {
       ...(state.account || {id: accountID}),
       status: "error",
@@ -2656,8 +2707,12 @@
     if (open && !elements.profilePanel.hidden) {
       return;
     }
+    if (!open && !elements.profileForm?.hidden && !profileDirty?.confirmLeave()) {
+      return;
+    }
     if (!open) {
       state.profileRequest += 1;
+      profileDirty?.deactivate();
       const previousTrigger = state.profileTrigger;
       elements.profilePanel.hidden = true;
       root.querySelectorAll("[data-toggle-profile], [data-account-menu], [data-account-profile]").forEach((button) => {
@@ -2709,6 +2764,13 @@
     });
   });
   root.querySelector("[data-account-menu]")?.addEventListener("click", () => {
+    if (!elements.profilePanel?.hidden &&
+        profileTargetKey(state.profileTarget) !== `current:${accountID}` &&
+        !elements.profileForm?.hidden &&
+        profileDirty?.hasDirty() &&
+        !profileDirty?.confirmLeave()) {
+      return;
+    }
     if (accountVerified()) {
       loadProfile({kind: "current"});
     } else {
@@ -2716,6 +2778,13 @@
     }
   });
   elements.accountProfile?.addEventListener("click", () => {
+    if (!elements.profilePanel?.hidden &&
+        profileTargetKey(state.profileTarget) !== `current:${accountID}` &&
+        !elements.profileForm?.hidden &&
+        profileDirty?.hasDirty() &&
+        !profileDirty?.confirmLeave()) {
+      return;
+    }
     if (accountVerified()) {
       loadProfile({kind: "current"});
     } else {
@@ -2725,6 +2794,10 @@
   root.querySelector("[data-close-profile]")?.addEventListener("click", () => setProfileOpen(false));
   elements.profileEdit?.addEventListener("click", openProfileEditor);
   elements.profileCancel?.addEventListener("click", () => {
+    if (!profileDirty?.confirmLeave()) {
+      return;
+    }
+    profileDirty?.deactivate();
     elements.profileForm?.setAttribute("hidden", "");
     elements.profileNote?.removeAttribute("hidden");
     showNotice(elements.profileError, "");
@@ -2752,11 +2825,14 @@
       if (saved?.account) {
         state.account = saved.account;
       }
+      profileDirty?.markClean();
+      profileDirty?.setActive(false);
       renderProfile(saved.profile, {kind: "current"});
       loadAccount();
       showToast("个人资料已更新");
     } catch (error) {
       showNotice(elements.profileError, error.message);
+      profileDirty?.setActive(true);
     } finally {
       submit?.removeAttribute("disabled");
     }

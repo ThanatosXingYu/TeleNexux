@@ -135,6 +135,12 @@
       if (index < 0) {
         return;
       }
+      if (path === activePath && !window.TeleNexusDirty?.confirmLeave()) {
+        return;
+      }
+      if (path === activePath) {
+        window.TeleNexusDirty?.allowNextUnload();
+      }
       tabs.splice(index, 1);
       saveTabs();
       if (path === activePath) {
@@ -214,6 +220,12 @@
     });
 
     pageTabs.querySelector("[data-tabs-close-others]")?.addEventListener("click", () => {
+      if (activePath !== "/" && !window.TeleNexusDirty?.confirmLeave()) {
+        return;
+      }
+      if (activePath !== "/") {
+        window.TeleNexusDirty?.allowNextUnload();
+      }
       if (!activePath || activePath === "/") {
         tabs = [];
       } else {
@@ -345,6 +357,11 @@
     } catch {
       // The login page remains the safe destination when the session expired.
     } finally {
+      if (!window.TeleNexusDirty?.confirmLeave()) {
+        button.disabled = false;
+        return;
+      }
+      window.TeleNexusDirty?.allowNextUnload();
       try {
         window.sessionStorage.clear();
       } catch {
@@ -625,6 +642,8 @@
   const deleteForm = document.querySelector("[data-account-delete-form]");
   const deleteName = document.querySelector("[data-account-delete-name]");
   const deleteNotice = document.querySelector("[data-account-delete-notice]");
+  const profileDirty = profileForm ? window.TeleNexusDirty?.register(profileForm) : null;
+  const proxyDirty = proxyForm ? window.TeleNexusDirty?.register(proxyForm) : null;
   let managedAccount = null;
   let accountToastTimer = 0;
   let allAccounts = [];
@@ -1568,6 +1587,10 @@
   };
 
   const closeProfileDialog = () => {
+    if (!profileDirty?.confirmLeave()) {
+      return;
+    }
+    profileDirty?.discard();
     profileDialog?.close();
     managedAccount = null;
   };
@@ -1602,6 +1625,7 @@
     }
     showNotice(profileNotice, "");
     profileDialog.showModal();
+    profileDirty?.setActive(true);
   };
 
   const openDeleteDialog = (account) => {
@@ -1657,9 +1681,14 @@
     proxyClearButton?.toggleAttribute("hidden", !proxy?.enabled);
     showNotice(proxyNotice, "");
     proxyDialog.showModal();
+    proxyDirty?.setActive(true);
   };
 
   const closeProxyDialog = () => {
+    if (!proxyDirty?.confirmLeave()) {
+      return;
+    }
+    proxyDirty?.discard();
     proxyDialog?.close();
     managedAccount = null;
   };
@@ -1736,6 +1765,31 @@
   document.querySelectorAll("[data-account-profile-close]").forEach((button) => {
     button.addEventListener("click", closeProfileDialog);
   });
+  [profileDialog, proxyDialog].forEach((dialog) => {
+    dialog?.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      if (dialog === profileDialog) {
+        closeProfileDialog();
+      } else {
+        closeProxyDialog();
+      }
+    });
+    dialog?.addEventListener("click", (event) => {
+      if (event.target !== dialog) {
+        return;
+      }
+      const bounds = dialog.getBoundingClientRect();
+      const outside = event.clientX < bounds.left || event.clientX > bounds.right ||
+        event.clientY < bounds.top || event.clientY > bounds.bottom;
+      if (outside) {
+        if (dialog === profileDialog) {
+          closeProfileDialog();
+        } else {
+          closeProxyDialog();
+        }
+      }
+    });
+  });
   document.querySelectorAll("[data-account-delete-close]").forEach((button) => {
     button.addEventListener("click", () => {
       deleteDialog?.close();
@@ -1764,6 +1818,8 @@
         `/api/v1/accounts/${encodeURIComponent(managedAccount.id)}/proxy`,
         {method: "PUT", body: JSON.stringify({proxy_url: proxyURL})},
       );
+      proxyDirty?.markClean();
+      proxyDirty?.setActive(false);
       closeProxyDialog();
       showAccountToast("代理已保存，账号连接正在重连");
       await loadAccounts();
@@ -1803,6 +1859,8 @@
         `/api/v1/accounts/${encodeURIComponent(managedAccount.id)}/proxy`,
         {method: "DELETE", body: "{}"},
       );
+      proxyDirty?.markClean();
+      proxyDirty?.setActive(false);
       closeProxyDialog();
       showAccountToast("代理已移除，账号连接正在重连");
       await loadAccounts();
@@ -1833,6 +1891,8 @@
           }),
         },
       );
+      profileDirty?.markClean();
+      profileDirty?.setActive(false);
       closeProfileDialog();
       showAccountToast("账号资料已保存");
       await loadAccounts();
@@ -3189,6 +3249,8 @@
     const readOnlySettingsTabs = new Set(["page", "display", "device", "security", "access", "status"]);
     let canWriteSettings = false;
     let permissionsLoaded = false;
+    const settingsDirty = window.TeleNexusDirty?.register(settingsForm);
+    settingsDirty?.setActive(false);
 
     const formValue = (form, name) => {
       const control = form?.querySelector(`[name="${name}"]`);
@@ -3289,6 +3351,8 @@
           ? "设置已保存，重启服务后生效。"
           : "当前配置已生效。";
       });
+      settingsDirty?.markClean();
+      settingsDirty?.setActive(true);
     };
 
     const loadSettings = async () => {
@@ -3646,6 +3710,10 @@
     authUserRefresh?.addEventListener("click", loadAuthUsers);
     accessAuditRefresh?.addEventListener("click", loadAccessAudit);
     accessAuditLink?.addEventListener("click", () => {
+      if (!window.TeleNexusDirty?.confirmLeave()) {
+        return;
+      }
+      window.TeleNexusDirty?.allowNextUnload();
       window.location.assign("/system/audit");
     });
     authUserCreate?.addEventListener("submit", async (event) => {

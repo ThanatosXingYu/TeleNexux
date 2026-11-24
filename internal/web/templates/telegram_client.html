@@ -8,6 +8,7 @@
     <title>Telegram · TeleNexus</title>
     <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/static/css/telegram_client.css">
+    <script src="/static/js/dirty_forms.js" defer></script>
     <script src="/static/js/telegram_client.js" defer></script>
   </head>
   <body>
@@ -209,23 +210,23 @@
               <dd data-profile-account>Telegram</dd>
             </div>
           </dl>
-          <form class="tg-profile-form" data-profile-form hidden>
+          <form class="tg-profile-form" data-profile-form data-dirty-scope hidden>
             <label>
               <span>名字</span>
-              <input name="first_name" type="text" maxlength="64" autocomplete="given-name" required>
+              <input name="first_name" type="text" maxlength="64" autocomplete="given-name" required data-dirty-control>
             </label>
             <label>
               <span>姓氏</span>
-              <input name="last_name" type="text" maxlength="64" autocomplete="family-name">
+              <input name="last_name" type="text" maxlength="64" autocomplete="family-name" data-dirty-control>
             </label>
             <label>
               <span>用户名</span>
-              <input name="username" type="text" maxlength="33" placeholder="@username">
+              <input name="username" type="text" maxlength="33" placeholder="@username" data-dirty-control>
               <small class="tg-field-hint">留空并保存可清除用户名。</small>
             </label>
             <label>
               <span>个人简介</span>
-              <textarea name="bio" rows="3" maxlength="70"></textarea>
+              <textarea name="bio" rows="3" maxlength="70" data-dirty-control></textarea>
             </label>
             <p class="tg-notice tg-notice-error" data-profile-error hidden></p>
             <div class="tg-profile-form-actions">

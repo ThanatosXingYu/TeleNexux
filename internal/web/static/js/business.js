@@ -3837,8 +3837,37 @@
     let requestID = 0;
     let sourceRequestID = 0;
     let sourceTimer = 0;
+    const createDirty = createForm
+      ? window.TeleNexusDirty?.register(createForm)
+      : null;
+    const editDirty = editForm
+      ? window.TeleNexusDirty?.register(editForm)
+      : null;
+    const eventDirty = eventForm
+      ? window.TeleNexusDirty?.register(eventForm)
+      : null;
+    const referenceDirty = referenceForm
+      ? window.TeleNexusDirty?.register(referenceForm)
+      : null;
+    createDirty?.setActive(false);
+    editDirty?.setActive(false);
+    eventDirty?.setActive(false);
+    referenceDirty?.setActive(false);
 
     const closeDialog = (dialog) => {
+      const dirty = dialog === createDialog
+        ? createDirty
+        : dialog === editDialog
+          ? editDirty
+          : dialog === eventDialog
+            ? eventDirty
+            : dialog === referenceDialog
+              ? referenceDirty
+              : null;
+      if (!dirty?.confirmLeave()) {
+        return;
+      }
+      dirty?.deactivate();
       if (dialog?.open) {
         dialog.close();
       }
@@ -4469,6 +4498,9 @@
     const openCreate = () => {
       createForm?.reset();
       showNotice(createNotice);
+      createDirty?.setActive(false);
+      createDirty?.markClean();
+      createDirty?.setActive(true);
       createDialog?.showModal();
       createForm?.elements.namedItem("title")?.focus();
     };
@@ -4484,6 +4516,7 @@
       editForm.elements.namedItem("status").value = item.status || "open";
       editForm.elements.namedItem("summary").value = item.summary || "";
       showNotice(editNotice);
+      editDirty?.setActive(true);
       editDialog?.showModal();
     };
     const openEvent = () => {
@@ -4492,6 +4525,9 @@
       }
       eventForm?.reset();
       showNotice(eventNotice);
+      eventDirty?.setActive(false);
+      eventDirty?.markClean();
+      eventDirty?.setActive(true);
       eventDialog?.showModal();
       eventForm?.elements.namedItem("note")?.focus();
     };
@@ -4633,6 +4669,7 @@
       referenceForm?.reset();
       updateReferenceField();
       showNotice(referenceNotice);
+      referenceDirty?.setActive(true);
       referenceDialog?.showModal();
       sourceQuery?.focus();
     };
@@ -4709,6 +4746,8 @@
             summary: String(data.get("summary") || "").trim(),
           }),
         });
+        createDirty?.markClean();
+        createDirty?.setActive(false);
         closeDialog(createDialog);
         showToast("案件已创建");
         await load();
@@ -4743,6 +4782,8 @@
             note: String(data.get("note") || "").trim(),
           }),
         });
+        editDirty?.markClean();
+        editDirty?.setActive(false);
         closeDialog(editDialog);
         showToast("案件概览已更新");
         await load();
@@ -4770,6 +4811,8 @@
             note: String(data.get("note") || "").trim(),
           }),
         });
+        eventDirty?.markClean();
+        eventDirty?.setActive(false);
         closeDialog(eventDialog);
         showToast("调查记录已追加");
         await load();
@@ -4815,6 +4858,8 @@
           method: "POST",
           body: JSON.stringify(payload),
         });
+        referenceDirty?.markClean();
+        referenceDirty?.setActive(false);
         closeDialog(referenceDialog);
         clearSourceSelection();
         showToast("案件引用已添加");
@@ -4828,6 +4873,10 @@
     });
 
     [createDialog, editDialog, eventDialog, referenceDialog].forEach((dialog) => {
+      dialog?.addEventListener("cancel", (event) => {
+        event.preventDefault();
+        closeDialog(dialog);
+      });
       dialog?.addEventListener("click", (event) => {
         if (event.target === dialog) {
           closeDialog(dialog);

@@ -14,7 +14,7 @@
   <span class="badge badge-neutral" data-settings-state>读取中</span>
 </section>
 
-<div class="settings-form" data-settings-form>
+<div class="settings-form" data-settings-form data-dirty-scope>
   <div class="settings-layout settings-tabbed-layout">
     <section id="settings-panel-basic" class="card settings-card" role="tabpanel" aria-labelledby="settings-tab-basic" data-settings-panel="basic" {{if ne .SettingsTab "basic"}}hidden{{end}}>
       <div class="card-header">
@@ -27,7 +27,7 @@
       <div class="form-grid">
         <label class="field">
           <span>HTTP 监听地址</span>
-          <input name="http_addr" type="text" placeholder="127.0.0.1:9487">
+          <input name="http_addr" type="text" placeholder="127.0.0.1:9487" data-dirty-control>
           <small class="field-hint">修改后必须重启 Go 服务才能生效。</small>
         </label>
         <div class="field environment-note">
@@ -38,7 +38,7 @@
       </div>
       <label class="field">
         <span>运行环境</span>
-        <input name="app_env" type="text" maxlength="32" placeholder="development">
+        <input name="app_env" type="text" maxlength="32" placeholder="development" data-dirty-control>
         <small class="field-hint">例如 development、staging 或 production。</small>
       </label>
     </section>
@@ -54,11 +54,11 @@
       <div class="form-grid">
         <label class="field">
           <span>Telegram API ID</span>
-          <input name="telegram_api_id" type="number" min="0" inputmode="numeric" placeholder="例如 12345678">
+          <input name="telegram_api_id" type="number" min="0" inputmode="numeric" placeholder="例如 12345678" data-dirty-control>
         </label>
         <label class="field">
           <span>Telegram API Hash</span>
-          <input name="telegram_api_hash" type="password" autocomplete="new-password"
+          <input name="telegram_api_hash" type="password" autocomplete="new-password" data-dirty-control
             placeholder="留空则保留已配置的 Hash">
           <small class="field-hint" data-api-hash-state>尚未配置</small>
         </label>
@@ -107,7 +107,7 @@
       </div>
       <label class="field">
         <span>日志级别</span>
-        <select name="log_level">
+        <select name="log_level" data-dirty-control>
           <option value="debug">debug</option>
           <option value="info">info</option>
           <option value="warn">warn</option>

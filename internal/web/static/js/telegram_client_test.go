@@ -397,6 +397,11 @@ const state = {
 const elements = {
   profilePanel: {hidden: false},
 };
+const profileDirty = {
+  hasDirty: () => false,
+  confirmLeave: () => true,
+  deactivate: () => {},
+};
 const root = {dataset: {}};
 const updateSelectedChatRow = () => {
   updateSelectedChatRowCalls += 1;
