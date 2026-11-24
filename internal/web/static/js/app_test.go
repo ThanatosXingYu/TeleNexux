@@ -454,6 +454,44 @@ func TestAccountMobileCardsKeepActionsAndContactDetails(t *testing.T) {
 	}
 }
 
+func TestNavigationStylesHighlightOnlySelectedLeaf(t *testing.T) {
+	content, err := os.ReadFile("../css/app.css")
+	if err != nil {
+		t.Fatalf("read app.css: %v", err)
+	}
+	styles := string(content)
+
+	start := strings.Index(styles, ".menu-entry.active {")
+	end := strings.Index(styles[start:], ".submenu {")
+	if start < 0 || end < 0 {
+		t.Fatal("app.css does not delimit navigation selection styles")
+	}
+	for _, rule := range []string{
+		".menu-entry.active {",
+		".submenu-item.active {",
+	} {
+		ruleStart := strings.Index(styles, rule)
+		if ruleStart < 0 {
+			t.Fatalf("app.css missing selected-navigation rule %q", rule)
+		}
+		ruleEnd := strings.Index(styles[ruleStart:], "}")
+		if ruleEnd < 0 {
+			t.Fatalf("app.css has an unterminated selected-navigation rule %q", rule)
+		}
+		if !strings.Contains(styles[ruleStart:ruleStart+ruleEnd], "background: var(--sidebar-selected);") {
+			t.Errorf("%s must show the selected leaf background", rule)
+		}
+	}
+	currentStart := strings.Index(styles, ".menu-group.current > .menu-submenu-title {")
+	if currentStart >= 0 {
+		currentEnd := strings.Index(styles[currentStart:], "}")
+		if currentEnd >= 0 &&
+			strings.Contains(styles[currentStart:currentStart+currentEnd], "background:") {
+			t.Error("the current menu group must not be painted as a second selected row")
+		}
+	}
+}
+
 func TestAccountHealthMatrixStylesStayResponsive(t *testing.T) {
 	content, err := os.ReadFile("../css/app.css")
 	if err != nil {
