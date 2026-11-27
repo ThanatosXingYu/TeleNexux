@@ -150,36 +150,37 @@ type NotificationChannel struct {
 }
 
 type Alert struct {
-	ID             int64      `json:"id"`
-	BatchID        string     `json:"batch_id,omitempty"`
-	RuleID         int64      `json:"rule_id"`
-	RuleName       string     `json:"rule_name"`
-	RuleVersion    int        `json:"rule_version"`
-	AccountID      int64      `json:"account_id"`
-	PeerType       string     `json:"peer_type"`
-	PeerID         int64      `json:"peer_id"`
-	PeerTitle      string     `json:"peer_title"`
-	MessageID      int        `json:"message_id"`
-	MatchedKeyword string     `json:"matched_keyword,omitempty"`
-	MessagePreview string     `json:"message_preview"`
-	State          string     `json:"state"`
-	ChannelID      int64      `json:"notification_channel_id"`
-	ChannelName    string     `json:"notification_channel_name"`
-	DeliveryID     int64      `json:"delivery_id,omitempty"`
-	DeliveryState  string     `json:"delivery_state,omitempty"`
-	DeliveryCount  int        `json:"delivery_attempts"`
-	DeliveryLastAt *time.Time `json:"delivery_last_attempt_at,omitempty"`
-	DeliveryAt     *time.Time `json:"delivery_at,omitempty"`
-	DeliveryNextAt *time.Time `json:"delivery_next_attempt_at,omitempty"`
-	DeliveryError  string     `json:"delivery_error,omitempty"`
-	Severity       string     `json:"severity"`
-	AssignedTo     string     `json:"assigned_to,omitempty"`
-	AcknowledgedBy string     `json:"acknowledged_by,omitempty"`
-	AcknowledgedAt *time.Time `json:"acknowledged_at,omitempty"`
-	ResolvedBy     string     `json:"resolved_by,omitempty"`
-	ResolvedAt     *time.Time `json:"resolved_at,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	EvidenceEventID string     `json:"evidence_event_id,omitempty"`
+	ID              int64      `json:"id"`
+	BatchID         string     `json:"batch_id,omitempty"`
+	RuleID          int64      `json:"rule_id"`
+	RuleName        string     `json:"rule_name"`
+	RuleVersion     int        `json:"rule_version"`
+	AccountID       int64      `json:"account_id"`
+	PeerType        string     `json:"peer_type"`
+	PeerID          int64      `json:"peer_id"`
+	PeerTitle       string     `json:"peer_title"`
+	MessageID       int        `json:"message_id"`
+	MatchedKeyword  string     `json:"matched_keyword,omitempty"`
+	MessagePreview  string     `json:"message_preview"`
+	State           string     `json:"state"`
+	ChannelID       int64      `json:"notification_channel_id"`
+	ChannelName     string     `json:"notification_channel_name"`
+	DeliveryID      int64      `json:"delivery_id,omitempty"`
+	DeliveryState   string     `json:"delivery_state,omitempty"`
+	DeliveryCount   int        `json:"delivery_attempts"`
+	DeliveryLastAt  *time.Time `json:"delivery_last_attempt_at,omitempty"`
+	DeliveryAt      *time.Time `json:"delivery_at,omitempty"`
+	DeliveryNextAt  *time.Time `json:"delivery_next_attempt_at,omitempty"`
+	DeliveryError   string     `json:"delivery_error,omitempty"`
+	Severity        string     `json:"severity"`
+	AssignedTo      string     `json:"assigned_to,omitempty"`
+	AcknowledgedBy  string     `json:"acknowledged_by,omitempty"`
+	AcknowledgedAt  *time.Time `json:"acknowledged_at,omitempty"`
+	ResolvedBy      string     `json:"resolved_by,omitempty"`
+	ResolvedAt      *time.Time `json:"resolved_at,omitempty"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
 type AlertUpdateInput struct {
@@ -202,6 +203,7 @@ type AlertEvent struct {
 }
 
 type IndexedMessage struct {
+	BatchID       string    `json:"batch_id,omitempty"`
 	AccountID     int64     `json:"account_id"`
 	PeerType      string    `json:"peer_type"`
 	PeerID        int64     `json:"peer_id"`
@@ -218,6 +220,8 @@ type IndexedMessage struct {
 
 type MessageQuery struct {
 	Query     string
+	Sender    string
+	PeerID    int64
 	AccountID int64
 	PeerType  string
 	From      time.Time
@@ -2271,7 +2275,10 @@ INSERT INTO monitor_alert_events (
 }
 
 const selectAlertQuery = `
-SELECT a.id, a.batch_id, a.rule_id,
+SELECT a.id, a.batch_id, COALESCE((SELECT e.event_id FROM evidence_events e
+	WHERE e.batch_id = a.batch_id AND e.account_id = a.account_id
+	AND e.peer_type = a.peer_type AND e.peer_id = a.peer_id AND e.message_id = a.message_id
+	ORDER BY e.sequence DESC LIMIT 1), ''), a.rule_id,
 	COALESCE(
 		(SELECT rv.name FROM monitor_rule_versions rv
 		 WHERE rv.rule_id = a.rule_id AND rv.version = a.rule_version),
@@ -2279,7 +2286,7 @@ SELECT a.id, a.batch_id, a.rule_id,
 	),
 	a.account_id, a.peer_type, a.peer_id,
 	a.rule_version, a.peer_title, a.message_id, a.matched_keyword, a.message_preview, a.state,
-	COALESCE(r.notification_channel_id, 0), COALESCE(nc.name, ''), a.created_at,
+	COALESCE(d.channel_id, 0), COALESCE(nc.name, ''), a.created_at,
 	COALESCE(d.id, 0), COALESCE(d.state, ''), COALESCE(d.attempt_count, 0),
 	COALESCE(d.last_attempt_at, ''), COALESCE(d.delivered_at, ''),
 	COALESCE(d.next_attempt_at, ''), COALESCE(d.error_text, ''), a.severity, a.assigned_to,
@@ -2287,8 +2294,8 @@ SELECT a.id, a.batch_id, a.rule_id,
 	a.updated_at
 FROM monitor_alerts a
 LEFT JOIN monitor_rules r ON r.id = a.rule_id
-LEFT JOIN notification_channels nc ON nc.id = r.notification_channel_id
-LEFT JOIN notification_deliveries d ON d.alert_id = a.id`
+LEFT JOIN notification_deliveries d ON d.alert_id = a.id
+LEFT JOIN notification_channels nc ON nc.id = d.channel_id`
 
 func (s *Service) ListAlerts(
 	ctx context.Context,
@@ -2662,6 +2669,17 @@ func (s *Service) SearchMessages(ctx context.Context, filter MessageQuery) (Mess
 		where = append(where, "account_id = ?")
 		args = append(args, filter.AccountID)
 	}
+	if filter.PeerID < 0 || utf8.RuneCountInString(filter.Sender) > 100 {
+		return MessagePage{}, errors.New("invalid peer ID or sender filter")
+	}
+	if filter.PeerID > 0 {
+		where = append(where, "peer_id = ?")
+		args = append(args, filter.PeerID)
+	}
+	if sender := strings.TrimSpace(filter.Sender); sender != "" {
+		where = append(where, "sender = ? COLLATE NOCASE")
+		args = append(args, sender)
+	}
 	if filter.PeerType != "" {
 		where = append(where, "peer_type = ?")
 		args = append(args, filter.PeerType)
@@ -2688,9 +2706,10 @@ func (s *Service) SearchMessages(ctx context.Context, filter MessageQuery) (Mess
 	}
 	queryArgs := append(append([]any(nil), args...), filter.Limit, filter.Offset)
 	rows, err := s.db.QueryContext(ctx, `
-SELECT account_id, peer_type, peer_id, peer_title, message_id, sender, text, sent_at, indexed_at
+SELECT account_id, peer_type, peer_id, peer_title, message_id, sender, text, sent_at, indexed_at,
+	latest_event_id, COALESCE((SELECT batch_id FROM evidence_events WHERE event_id = latest_event_id), '')
 FROM indexed_messages`+condition+`
-ORDER BY sent_at DESC, message_id DESC
+ORDER BY sent_at DESC, message_id DESC, account_id, peer_type, peer_id
 LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
 		return MessagePage{}, fmt.Errorf("search indexed messages: %w", err)
@@ -3361,6 +3380,7 @@ func scanAlert(row scanner) (Alert, error) {
 	if err := row.Scan(
 		&item.ID,
 		&item.BatchID,
+		&item.EvidenceEventID,
 		&item.RuleID,
 		&item.RuleName,
 		&item.AccountID,
@@ -3453,6 +3473,8 @@ func scanIndexedMessage(row scanner) (IndexedMessage, error) {
 		&item.Text,
 		&sentAt,
 		&indexedAt,
+		&item.LatestEventID,
+		&item.BatchID,
 	); err != nil {
 		return IndexedMessage{}, fmt.Errorf("scan indexed message: %w", err)
 	}

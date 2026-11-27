@@ -1881,8 +1881,21 @@ func parseMessageQuery(r *http.Request) (operations.MessageQuery, error) {
 	if !from.IsZero() && !to.IsZero() && !from.Before(to) {
 		return operations.MessageQuery{}, errors.New("from must be before to")
 	}
+	var peerID int64
+	if value := r.URL.Query().Get("peer_id"); value != "" {
+		peerID, err = strconv.ParseInt(value, 10, 64)
+		if err != nil || peerID <= 0 {
+			return operations.MessageQuery{}, errors.New("peer_id must be a positive integer")
+		}
+	}
+	sender := strings.TrimSpace(r.URL.Query().Get("sender"))
+	if len([]rune(sender)) > 100 {
+		return operations.MessageQuery{}, errors.New("sender must contain at most 100 characters")
+	}
 	return operations.MessageQuery{
 		Query:     r.URL.Query().Get("q"),
+		Sender:    sender,
+		PeerID:    peerID,
 		AccountID: accountID,
 		PeerType:  r.URL.Query().Get("peer_type"),
 		From:      from,

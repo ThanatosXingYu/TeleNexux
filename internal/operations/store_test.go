@@ -100,6 +100,21 @@ func TestMessagesCreateDeduplicatedAlertsAndRemainSearchable(t *testing.T) {
 	if err != nil || len(pending) != 1 {
 		t.Fatalf("ListAlerts() = %+v, %v", pending, err)
 	}
+	hit := page.Items[0]
+	if hit.BatchID == "" || hit.LatestEventID == "" || hit.BatchID != pending[0].BatchID ||
+		hit.LatestEventID != pending[0].EvidenceEventID {
+		t.Fatal("message and alert should lead to the same original evidence and batch")
+	}
+	for _, scenario := range []struct {
+		peer   int64
+		sender string
+		count  int
+	}{{42, "ALICE", 1}, {43, "Alice", 0}, {42, "Bob", 0}} {
+		result, err := service.SearchMessages(ctx, MessageQuery{PeerID: scenario.peer, Sender: scenario.sender})
+		if err != nil || result.Total != scenario.count {
+			t.Fatalf("filter peer %d sender %q: total=%d err=%v", scenario.peer, scenario.sender, result.Total, err)
+		}
+	}
 	if _, err := service.UpdateAlert(ctx, pending[0].ID, AlertUpdateInput{
 		Action: "resolve",
 		Actor:  "tester",

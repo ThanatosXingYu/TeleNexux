@@ -237,6 +237,11 @@
   };
 
   const createEmptyCopy = (message) => element("p", "business-empty-copy", message);
+  const batchTimelineLink = (id) => {
+    const link = element("a", "text-link", "批次时间线");
+    link.href = `/monitor?batch=${encodeURIComponent(id)}`;
+    return link;
+  };
 
   const collectionStateLabel = (state) => ({
     normal: "采集正常",
@@ -2978,6 +2983,24 @@
       );
       card.append(icon, copy);
       const processButton = element("button", "button button-secondary button-compact", "处理告警");
+      const source = element("details", "case-source-chain");
+      source.append(element("summary", "", "证据来源"));
+      const chain = element("ol");
+      const original = element("a", "text-link", `原始消息 #${alert.message_id}`);
+      original.href = `/accounts/${encodeURIComponent(alert.account_id)}/web?${new URLSearchParams({
+        chat: `${alert.peer_type}:${alert.peer_id}`, message: String(alert.message_id),
+      })}`;
+      chain.append(element("li", "", `账号 ${alert.account_id}`),
+        element("li", "", `会话 ${alert.peer_title || alert.peer_id}`));
+      const message = element("li");
+      message.append(original);
+      const batch = element("li");
+      batch.append(alert.batch_id ? batchTimelineLink(alert.batch_id) : "批次未记录");
+      chain.append(message, element("li", "", `证据事件 ${alert.evidence_event_id || "未记录"}`),
+        batch, element("li", "", `规则 #${alert.rule_id} · v${alert.rule_version}`),
+        element("li", "", alert.delivery_id ? `通知投递 #${alert.delivery_id} · ${alert.notification_channel_name || "未记录渠道"}` : "无通知投递记录"));
+      source.append(chain);
+      copy.append(source);
       processButton.type = "button";
       processButton.addEventListener("click", () => {
         actionForm.reset();
@@ -3163,6 +3186,9 @@
       return {
         q: String(data.get("q") || "").trim().slice(0, 100),
         account_id: String(data.get("account_id") || ""),
+        peer_id: String(data.get("peer_id") || ""),
+        sender: String(data.get("sender") || "").trim(),
+        period: String(data.get("period") || ""),
         peer_type: String(data.get("peer_type") || ""),
         from: String(data.get("from") || ""),
         to: String(data.get("to") || ""),
@@ -3173,7 +3199,7 @@
       if (!filter || typeof filter !== "object") {
         return;
       }
-      for (const key of ["q", "account_id", "peer_type", "from", "to"]) {
+      for (const key of ["q", "account_id", "peer_type", "peer_id", "sender", "period", "from", "to"]) {
         const field = form.elements.namedItem(key);
         if (field) {
           field.value = String(filter[key] || "");
@@ -3336,6 +3362,15 @@
       if (peerType) {
         query.set("peer_type", peerType);
       }
+      for (const key of ["peer_id", "sender"]) {
+        if (data[key]) query.set(key, data[key]);
+      }
+      if (["1", "7", "30"].includes(data.period)) {
+        const now = Date.now();
+        query.set("from", new Date(now - Number(data.period) * 86400000).toISOString());
+        query.set("to", new Date(now).toISOString());
+        return query;
+      }
       for (const key of ["from", "to"]) {
         const value = data[key];
         if (!value) {
@@ -3357,13 +3392,14 @@
       const currentRequest = ++requestID;
       showNotice(error);
       try {
-        const payload = await api(`/api/v1/messages?${queryFromForm()}`);
+        const query = queryFromForm();
+        const payload = await api(`/api/v1/messages?${query}`);
         if (currentRequest !== requestID) {
           return;
         }
         const items = Array.isArray(payload?.items) ? payload.items : [];
         total = Number(payload?.total) || 0;
-        const queryText = filterState().q;
+        const queryText = query.get("q");
         const accountMap = accountMapFrom(accounts);
         body?.replaceChildren(...items.map((message) => {
           const row = document.createElement("tr");
@@ -3383,6 +3419,7 @@
             });
             locate.href = `/accounts/${encodeURIComponent(message.account_id)}/web?${target}`;
             actionCell.append(locate);
+            if (message.batch_id) actionCell.append(" · ", batchTimelineLink(message.batch_id));
           } else {
             actionCell.textContent = "—";
           }
@@ -3413,6 +3450,15 @@
       }
     };
 
+    form.elements.period.addEventListener("change", () => {
+      if (form.elements.period.value) {
+        form.elements.from.value = "";
+        form.elements.to.value = "";
+      }
+    });
+    for (const field of [form.elements.from, form.elements.to]) {
+      field.addEventListener("input", () => { form.elements.period.value = ""; });
+    }
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       offset = 0;
@@ -3514,7 +3560,6 @@
     });
     loadIndexHealth();
     restoreDensity();
-    restoreSessionFilter();
     loadSavedViews();
     loadAccounts()
       .then((items) => {
@@ -3523,6 +3568,7 @@
           value: String(account.id),
           label: `${accountLabel(account)} · ${formatPhone(account.phone_number)}`,
         })), "全部账号");
+        restoreSessionFilter();
         load();
       })
       .catch((requestError) => showNotice(error, requestError.message, true));
@@ -3614,6 +3660,7 @@
         const locate = element("a", "text-button", "定位原消息");
         locate.href = `/accounts/${encodeURIComponent(source.account_id)}/web?${query}`;
         copy.append(locate);
+        if (source.batch_id) copy.append(" · ", batchTimelineLink(source.batch_id));
       }
       row.append(icon, copy);
       return row;
@@ -3668,11 +3715,11 @@
         correlationStatusLabels[currentStatus] || currentStatus,
       );
       disposition.append(status);
-      if (group.disposition?.note) {
+      if (group.disposition) {
         disposition.append(element(
           "small",
           "",
-          `${group.disposition.note} · ${group.disposition.disposed_by || "未知"} · ${formatDate(group.disposition.disposed_at)}`,
+          [group.disposition.note, group.disposition.disposed_by || "未知", formatDate(group.disposition.disposed_at)].filter(Boolean).join(" · "),
         ));
       }
       if (permissions.has("case:write")) {
@@ -3685,7 +3732,8 @@
         action.addEventListener("click", () => openDisposition(group));
         disposition.append(action);
       }
-      const sources = element("div", "business-compact-list");
+      const sources = element("details", "case-source-chain");
+      sources.append(element("summary", "", "查看证据来源"));
       (Array.isArray(group.sources) ? group.sources : []).forEach((source) => {
         sources.append(renderSource(source));
       });
@@ -4028,7 +4076,7 @@
         manifestIssues?.replaceChildren(...issues.map((item) => {
           const row = document.createElement("tr");
           const account = accountMap.get(Number(item.account_id));
-          appendCell(row, item.batch_id);
+          appendCell(row, batchTimelineLink(item.batch_id));
           appendCell(row, account ? accountLabel(account) : `账号 ${item.account_id}`);
           appendCell(row, `${peerLabels[item.peer_type] || item.peer_type} · ${item.peer_id}`);
           appendCell(

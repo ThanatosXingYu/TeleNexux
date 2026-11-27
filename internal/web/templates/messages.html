@@ -20,6 +20,12 @@
         <option value="channel">频道</option>
       </select>
     </label>
+    <label class="field"><span>会话 ID</span><input name="peer_id" type="text" inputmode="numeric" pattern="[1-9][0-9]*" autocomplete="off"></label>
+    <label class="field"><span>发送者</span><input name="sender" type="search" maxlength="100" autocomplete="off" placeholder="完整显示名"></label>
+    <label class="field"><span>时间范围</span><select name="period">
+      <option value="">自定义</option><option value="1">最近 24 小时</option>
+      <option value="7">最近 7 天</option><option value="30">最近 30 天</option>
+    </select></label>
     <label class="field">
       <span>开始时间</span>
       <input name="from" type="datetime-local">

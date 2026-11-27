@@ -51,6 +51,7 @@ type CorrelationQuery struct {
 }
 
 type CorrelationSource struct {
+	BatchID       string    `json:"batch_id,omitempty"`
 	AccountID     int64     `json:"account_id"`
 	PeerType      string    `json:"peer_type"`
 	PeerID        int64     `json:"peer_id"`
@@ -155,7 +156,8 @@ func (s *Service) analyzeCorrelations(
 	since := now.AddDate(0, 0, -windowDays)
 	rows, err := s.db.QueryContext(ctx, `
 SELECT account_id, peer_type, peer_id, peer_title, message_id, sender, text,
-	sent_at, latest_event_id, content_hash
+	sent_at, latest_event_id, content_hash,
+	COALESCE((SELECT batch_id FROM evidence_events WHERE event_id = latest_event_id), '')
 FROM indexed_messages
 WHERE deleted_at = '' AND sent_at >= ?
 ORDER BY sent_at DESC, account_id, peer_id, message_id
@@ -472,6 +474,7 @@ func scanCorrelationMessage(row scanner) (correlationMessage, error) {
 		&sentAt,
 		&message.EvidenceID,
 		&message.ContentSHA256,
+		&message.BatchID,
 	); err != nil {
 		return correlationMessage{}, fmt.Errorf("scan correlation message: %w", err)
 	}
