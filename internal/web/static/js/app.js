@@ -220,12 +220,6 @@
     });
 
     pageTabs.querySelector("[data-tabs-close-others]")?.addEventListener("click", () => {
-      if (activePath !== "/" && !window.TeleNexusDirty?.confirmLeave()) {
-        return;
-      }
-      if (activePath !== "/") {
-        window.TeleNexusDirty?.allowNextUnload();
-      }
       if (!activePath || activePath === "/") {
         tabs = [];
       } else {
@@ -274,6 +268,7 @@
 
   const closeMobileSidebar = () => {
     sidebar?.classList.remove("is-open");
+    if (isMobile()) sidebarToggle?.setAttribute("aria-expanded", "false");
     if (backdrop) {
       backdrop.hidden = true;
     }
@@ -289,7 +284,7 @@
       shell.dataset.sidebar = collapsed ? "collapsed" : "expanded";
     }
     if (sidebarToggle) {
-      sidebarToggle.setAttribute("aria-expanded", String(!collapsed));
+      sidebarToggle.setAttribute("aria-expanded", String(isMobile() ? collapsed : !collapsed));
     }
   };
 
@@ -346,28 +341,24 @@
     }
   };
 
-  loadCurrentUser();
-
   document.querySelector("[data-logout]")?.addEventListener("click", async (event) => {
+    if (window.TeleNexusDirty && !window.TeleNexusDirty.confirmLeave()) return;
     const button = event.currentTarget;
     button.disabled = true;
     try {
       await requestJSON("/api/v1/auth/logout", {method: "POST", body: "{}"});
     } catch {
-      // The login page remains the safe destination when the session expired.
-    } finally {
-      if (!window.TeleNexusDirty?.confirmLeave()) {
-        button.disabled = false;
-        return;
-      }
-      window.TeleNexusDirty?.allowNextUnload();
-      try {
-        window.sessionStorage.clear();
-      } catch {
-        // Ignore browsers that disable session storage.
-      }
-      window.location.replace("/login");
+      button.disabled = false;
+      button.textContent = "退出失败，重试";
+      return;
     }
+    window.TeleNexusDirty?.allowNextUnload();
+    try {
+      window.sessionStorage.clear();
+    } catch {
+      // Session storage is optional.
+    }
+    window.location.replace("/login");
   });
 
   document.addEventListener("click", (event) => {
@@ -713,6 +704,8 @@
     }
     return payload;
   };
+
+  loadCurrentUser();
 
   const countryCodes = [
     "+886", "+852", "+853", "+971", "+966", "+972", "+351",

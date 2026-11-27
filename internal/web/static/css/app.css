@@ -5765,6 +5765,7 @@ a {
   .app-main,
   .app-shell[data-sidebar="collapsed"] .app-main {
     margin-left: 0;
+    transition: none;
   }
 
   .app-shell[data-sidebar="collapsed"] .sidebar {
