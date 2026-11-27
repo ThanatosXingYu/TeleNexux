@@ -523,16 +523,37 @@ func accumulateCorrelations(
 				}
 				accumulators[groupKey] = accumulator
 			}
-			accumulator.group.SourceCount++
-			accumulator.accounts[message.AccountID] = struct{}{}
-			if len(accumulator.group.Sources) < correlationSourceLimit {
-				accumulator.group.Sources = append(accumulator.group.Sources, message.CorrelationSource)
-			} else {
-				accumulator.group.SourcesTruncated = true
-			}
+			accumulator.addSource(message.CorrelationSource)
 		}
 	}
 	return accumulators
+}
+
+func (a *correlationAccumulator) addSource(source CorrelationSource) {
+	_, alreadySeen := a.accounts[source.AccountID]
+	a.accounts[source.AccountID] = struct{}{}
+	a.group.SourceCount++
+	sources := a.group.Sources
+	if len(sources) < correlationSourceLimit {
+		a.group.Sources = append(sources, source)
+		return
+	}
+	a.group.SourcesTruncated = true
+	if alreadySeen || len(a.accounts) > correlationSourceLimit {
+		return
+	}
+	// Preserve recency within the sample, but leave evidence from each account.
+	counts := make(map[int64]int, len(sources))
+	for _, item := range sources {
+		counts[item.AccountID]++
+	}
+	for index := len(sources) - 1; index >= 0; index-- {
+		if counts[sources[index].AccountID] > 1 {
+			copy(sources[index:], sources[index+1:])
+			sources[len(sources)-1] = source
+			return
+		}
+	}
 }
 
 func messageCorrelationMatches(

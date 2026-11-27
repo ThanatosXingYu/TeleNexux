@@ -17,7 +17,10 @@ func TestCaseSnapshotsPreserveReportAndClueAtCapture(t *testing.T) {
 	s.now = func() time.Time { return now }
 	secretText := "synthetic unrelated content at https://example.org/sample"
 	for i := 1; i <= correlationSourceLimit+1; i++ {
-		accountID := int64(i%2 + 1)
+		accountID := int64(1)
+		if i == correlationSourceLimit+1 {
+			accountID = 2
+		}
 		_, err := s.IngestBatch(ctx, IngestBatchInput{
 			BatchID: fmt.Sprintf("capture-%d", i), Source: "test", Complete: true,
 			AccountID: accountID, PeerType: "chat", PeerID: 9,
@@ -84,11 +87,16 @@ func TestCaseSnapshotsPreserveReportAndClueAtCapture(t *testing.T) {
 			if p.Clue == nil || p.Clue.GroupID != group.ID || p.Clue.Confidence <= 0 || p.Clue.Reason == "" || !p.Clue.Truncated || len(p.Clue.Sources) != correlationSourceLimit || event.Actor != "investigator" {
 				t.Fatal("invalid or incomplete clue snapshot")
 			}
+			accounts := make(map[int64]bool)
 			for _, source := range p.Clue.Sources {
+				accounts[source.AccountID] = true
 				chain, err := s.InspectCaseSource(ctx, CaseReferenceInput{Kind: CaseReferenceEvidence, EvidenceEventID: source.EventID, Actor: "viewer"})
 				if err != nil || chain.Evidence.ContentSHA256 != source.Hash || chain.Message.ID != source.MessageID || chain.Batch.ID == "" {
 					t.Fatalf("source identity mismatch: %v", err)
 				}
+			}
+			if len(accounts) != p.Clue.AccountCount {
+				t.Fatal("sampling hid the second account supporting the clue")
 			}
 		}
 	}
