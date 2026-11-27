@@ -34,7 +34,7 @@ func TestBusinessScriptUsesAuthenticatedAPIs(t *testing.T) {
 		`/api/v1/monitor/notifications/${encodeURIComponent(item.id)}/retry`,
 		`initGlobalNotifications`,
 		`has-unread-notifications`,
-		`silence_unavailable_reason`,
+		`renderSilence(center?.silence, canRetry)`,
 		`data-notification-failed`,
 		`data-notification-queued`,
 		`data-notification-list`,

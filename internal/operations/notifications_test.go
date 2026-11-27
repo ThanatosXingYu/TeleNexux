@@ -446,7 +446,7 @@ UPDATE notification_deliveries SET attempt_count = ? WHERE state = 'queued'`,
 	if err != nil {
 		t.Fatalf("NotificationCenter() error = %v", err)
 	}
-	if center.Summary.FailedDeliveries != 1 || center.SilenceModeled || !center.InAppAvailable {
+	if center.Summary.FailedDeliveries != 1 || !center.SilenceModeled || center.Silence.Active || !center.InAppAvailable {
 		t.Fatalf("NotificationCenter() summary = %+v", center)
 	}
 	if len(center.Items) != 1 || center.Items[0].ID != delivery.ID ||

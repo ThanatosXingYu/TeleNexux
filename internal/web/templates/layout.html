@@ -177,6 +177,18 @@
         </section>
         <div class="business-notification-list" data-notification-list></div>
         <p class="notification-center-note" data-notification-note hidden></p>
+        <form class="notification-center-actions" data-silence-controls hidden>
+          <label class="inline-filter"><span>外部投递</span>
+            <select name="minutes" aria-label="静默时长">
+              <option value="15">15 分钟</option>
+              <option value="60">1 小时</option>
+              <option value="480">8 小时</option>
+              <option value="1440">24 小时</option>
+            </select>
+          </label>
+          <button type="submit" class="text-button">开启静默</button>
+          <button type="button" class="text-button" data-silence-end hidden>解除静默</button>
+        </form>
         <div class="notification-center-actions">
           <a class="text-link" href="/monitor/alerts?state=pending">查看待处理告警</a>
           <a class="text-link" href="/monitor/alerts?state=pending&amp;delivery=failed">查看投递失败</a>

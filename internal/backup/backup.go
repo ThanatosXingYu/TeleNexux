@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	FormatVersion = 4
+	FormatVersion = 5
 	maxManifest   = 1 << 20
 )
 
@@ -76,7 +76,7 @@ var v3RequiredTables = []string{
 	"retention_destructions",
 }
 
-var requiredTables = []string{
+var v4RequiredTables = []string{
 	"accounts",
 	"account_destructions",
 	"account_group_members",
@@ -103,6 +103,8 @@ var requiredTables = []string{
 	"retention_policies",
 	"retention_destructions",
 }
+
+var requiredTables = append(append([]string(nil), v4RequiredTables...), "notification_silence")
 
 var legacyRequiredTables = []string{
 	"accounts",
@@ -370,6 +372,8 @@ func manifestTables(formatVersion int) ([]string, error) {
 	case 3:
 		return v3RequiredTables, nil
 	case 4:
+		return v4RequiredTables, nil
+	case 5:
 		return requiredTables, nil
 	default:
 		return nil, fmt.Errorf("unsupported backup format version %d", formatVersion)

@@ -454,6 +454,11 @@ CREATE TABLE IF NOT EXISTS monitor_alerts (
 );
 CREATE INDEX IF NOT EXISTS monitor_alerts_state_created_idx
 	ON monitor_alerts(state, created_at DESC, id DESC);
+CREATE TABLE IF NOT EXISTS notification_silence (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	until_unix INTEGER NOT NULL,
+	actor TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS notification_deliveries (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	alert_id INTEGER NOT NULL,

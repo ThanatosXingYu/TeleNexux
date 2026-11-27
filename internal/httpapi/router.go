@@ -201,6 +201,7 @@ type OperationsService interface {
 	PreviewRule(ctx context.Context, input operations.RulePreviewInput) (operations.RulePreview, error)
 	ListNotificationChannels(ctx context.Context) ([]operations.NotificationChannel, error)
 	NotificationCenter(ctx context.Context) (operations.NotificationCenter, error)
+	SetNotificationSilence(context.Context, int, string) (operations.NotificationSilence, error)
 	RetryFailedNotificationDelivery(
 		ctx context.Context,
 		id int64,
@@ -429,6 +430,10 @@ func (a *API) Handler() http.Handler {
 		a.requireAPIPermission(auth.PermissionMonitorRead, a.listNotificationChannels))
 	mux.HandleFunc("GET /api/v1/monitor/notifications",
 		a.requireAPIPermission(auth.PermissionMonitorRead, a.getNotificationCenter))
+	mux.HandleFunc("PUT /api/v1/monitor/notifications/silence",
+		a.requireAPIPermission(auth.PermissionMonitorOperate, a.changeNotificationSilence))
+	mux.HandleFunc("DELETE /api/v1/monitor/notifications/silence",
+		a.requireAPIPermission(auth.PermissionMonitorOperate, a.changeNotificationSilence))
 	mux.HandleFunc("POST /api/v1/monitor/notifications/{id}/retry",
 		a.requireAPIPermission(auth.PermissionMonitorOperate, a.retryFailedNotification))
 	mux.HandleFunc("POST /api/v1/monitor/channels",
@@ -2302,11 +2307,11 @@ func (a *API) requireAPIPermission(
 		if !ok {
 			return
 		}
+		principal = auth.Principal{Actor: session.Actor, Role: session.Role}
 		if !auth.CanAccess(session.Role, permission) {
 			writeError(w, http.StatusForbidden, "permission_denied", "当前操作者没有访问权限")
 			return
 		}
-		principal = auth.Principal{Actor: session.Actor, Role: session.Role}
 		request := r.WithContext(auth.WithPrincipal(r.Context(), principal))
 		if isUnsafeMethod(r.Method) && r.Header.Get(auth.CSRFHeader) != session.CSRF {
 			writeError(w, http.StatusForbidden, "invalid_csrf", "请求校验失败，请刷新页面后重试")
@@ -4393,6 +4398,9 @@ func auditResource(r *http.Request) (string, string) {
 	pattern := r.Pattern
 	if index := strings.IndexByte(pattern, ' '); index >= 0 {
 		pattern = strings.TrimSpace(pattern[index+1:])
+	}
+	if pattern == "/api/v1/monitor/notifications/silence" {
+		return "notification_silence", ""
 	}
 	if peerID := r.PathValue("peerID"); peerID != "" {
 		return "chat", strings.Join([]string{

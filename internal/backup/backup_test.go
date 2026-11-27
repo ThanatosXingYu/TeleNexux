@@ -131,7 +131,7 @@ func TestCreateRejectsInvalidSourcesAndInsecureOutput(t *testing.T) {
 
 func TestVerifyRequiresCurrentRuntimeTables(t *testing.T) {
 	ctx := context.Background()
-	for _, table := range []string{"monitor_rules", "correlation_dispositions"} {
+	for _, table := range []string{"monitor_rules", "correlation_dispositions", "notification_silence"} {
 		t.Run(table, func(t *testing.T) {
 			manifest, backupPath, err := backup.Create(
 				ctx,
@@ -274,6 +274,62 @@ func TestVerifyAcceptsLegacyAndPreviousManifestTableSets(t *testing.T) {
 				t.Fatalf("legacy Verify() = %+v", verified)
 			}
 		})
+	}
+}
+
+func TestRestoreUpgradesOldDatabaseWithoutNotificationSilence(t *testing.T) {
+	ctx := context.Background()
+	manifest, snapshot, err := backup.Create(ctx, newApplicationDatabase(t), filepath.Join(t.TempDir(), "backup"), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "DROP TABLE notification_silence"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	manifest.FormatVersion = 4
+	var tables []string
+	for _, name := range manifest.Tables {
+		if name != "notification_silence" {
+			tables = append(tables, name)
+		}
+	}
+	manifest.Tables = tables
+	info, err := os.Stat(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.SizeBytes = info.Size()
+	manifest.SHA256, err = fileDigest(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeManifest(t, backup.ManifestPath(snapshot), manifest)
+	target := filepath.Join(t.TempDir(), "restore", "database.db")
+	if _, err := backup.Restore(ctx, snapshot, target); err != nil {
+		t.Fatal(err)
+	}
+	store, err := operations.Open(ctx, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	center, err := store.NotificationCenter(ctx)
+	if err != nil || center.Silence.Active {
+		t.Fatalf("restored silence = %+v, %v", center.Silence, err)
+	}
+	if _, err := store.SetNotificationSilence(ctx, 15, "operator"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -694,6 +750,7 @@ func containsAllTables(tables []string) bool {
 		"pending_message_deletions",
 		"retention_policies",
 		"retention_destructions",
+		"notification_silence",
 	}
 	if len(tables) != len(required) {
 		return false

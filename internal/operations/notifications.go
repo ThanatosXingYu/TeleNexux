@@ -80,12 +80,12 @@ type NotificationCenterSummary struct {
 }
 
 type NotificationCenter struct {
-	GeneratedAt        time.Time                    `json:"generated_at"`
-	Summary            NotificationCenterSummary    `json:"summary"`
-	Items              []NotificationCenterDelivery `json:"items"`
-	InAppAvailable     bool                         `json:"in_app_available"`
-	SilenceModeled     bool                         `json:"silence_modeled"`
-	SilenceUnavailable string                       `json:"silence_unavailable_reason,omitempty"`
+	GeneratedAt    time.Time                    `json:"generated_at"`
+	Summary        NotificationCenterSummary    `json:"summary"`
+	Items          []NotificationCenterDelivery `json:"items"`
+	InAppAvailable bool                         `json:"in_app_available"`
+	SilenceModeled bool                         `json:"silence_modeled"`
+	Silence        NotificationSilence          `json:"silence"`
 }
 
 func (s *Service) NotificationCenter(ctx context.Context) (NotificationCenter, error) {
@@ -96,11 +96,14 @@ func (s *Service) NotificationCenter(ctx context.Context) (NotificationCenter, e
 	defer func() { _ = tx.Rollback() }()
 
 	result := NotificationCenter{
-		GeneratedAt:        s.now().UTC(),
-		Items:              make([]NotificationCenterDelivery, 0),
-		InAppAvailable:     true,
-		SilenceModeled:     false,
-		SilenceUnavailable: "当前规则与通知渠道模型尚未提供静默窗口",
+		GeneratedAt:    s.now().UTC(),
+		Items:          make([]NotificationCenterDelivery, 0),
+		InAppAvailable: true,
+		SilenceModeled: true,
+	}
+	result.Silence, err = readNotificationSilence(ctx, tx, result.GeneratedAt)
+	if err != nil {
+		return NotificationCenter{}, err
 	}
 	if err := tx.QueryRowContext(ctx, `
 SELECT
@@ -429,11 +432,15 @@ JOIN monitor_alerts a ON a.id = d.alert_id
 LEFT JOIN monitor_rules r ON r.id = a.rule_id
 WHERE d.state = 'queued'
 	AND (d.next_attempt_at = '' OR d.next_attempt_at <= ?)
+	AND (d.channel_kind <> 'webhook' OR NOT EXISTS (
+		SELECT 1 FROM notification_silence WHERE id = 1 AND until_unix > ?
+	))
 ORDER BY
 	CASE WHEN d.next_attempt_at = '' THEN d.created_at ELSE d.next_attempt_at END,
 	d.id
 LIMIT 1`,
 		now.Format(time.RFC3339Nano),
+		now.Unix(),
 	).Scan(
 		&item.ID,
 		&alertID,

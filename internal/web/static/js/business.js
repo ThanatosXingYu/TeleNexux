@@ -766,6 +766,10 @@
     const emptyCopy = document.querySelector("[data-notification-empty-copy]");
     const summary = document.querySelector("[data-notification-summary]");
     const note = document.querySelector("[data-notification-note]");
+    const silenceControls = panel.querySelector("[data-silence-controls]");
+    const silenceEnd = panel.querySelector("[data-silence-end]");
+    let lastSilence = null;
+    let changingSilence = false;
     const error = document.querySelector("[data-notification-error]");
     let loading = false;
     let permissions = null;
@@ -792,6 +796,9 @@
         return `最终失败${item.attempt_count ? ` · 已尝试 ${item.attempt_count} 次` : ""}`;
       }
       if (item.state === "queued") {
+        if (item.channel_kind === "webhook" && lastSilence?.active) {
+          return `静默期间排队 · ${formatDate(lastSilence.until)} 后恢复领取`;
+        }
         return `等待投递${item.attempt_count ? ` · 已尝试 ${item.attempt_count} 次` : ""}${
           item.next_attempt_at ? ` · 下次 ${formatDate(item.next_attempt_at)}` : ""
         }`;
@@ -854,8 +861,24 @@
       return card;
     };
 
+    const renderSilence = (silence, canOperate) => {
+      lastSilence = silence || null;
+      if (note) {
+        note.textContent = silence?.active
+          ? `外部投递静默至 ${formatDate(silence.until)}（${silence.actor}）。站内告警可查看，已领取的投递可能仍会送达。`
+          : silence ? "外部投递已开启。" : "外部投递静默状态暂不可用。";
+        note.hidden = false;
+      }
+      if (silenceControls) {
+        silenceControls.hidden = !canOperate || !silence;
+        silenceControls.querySelector("button[type=submit]").textContent = silence?.active ? "更新时长" : "开启静默";
+      }
+      if (silenceEnd) silenceEnd.hidden = !silence?.active;
+    };
+
     const render = (center, canRetry) => {
       const data = center?.summary || {};
+      renderSilence(center?.silence, canRetry);
       setText("[data-notification-pending]", Number(data.pending_alerts) || 0);
       setText("[data-notification-acknowledged]", Number(data.acknowledged_alerts) || 0);
       setText("[data-notification-queued]", Number(data.queued_deliveries) || 0);
@@ -869,13 +892,6 @@
       if (emptyTitle && emptyCopy) {
         emptyTitle.textContent = "暂无新通知";
         emptyCopy.textContent = "当前没有待处理告警或异常通知投递。";
-      }
-      if (note) {
-        const unavailable = String(center?.silence_unavailable_reason || "").trim();
-        note.textContent = center?.silence_modeled
-          ? "静默窗口已生效。"
-          : unavailable ? `静默：${unavailable}。告警仍可在站内查看。` : "";
-        note.hidden = !note.textContent;
       }
       renderOperationExplanation(
         document.querySelector("[data-notification-explanation]"),
@@ -913,6 +929,7 @@
         render(center, auth.has("monitor:operate"));
         trigger.setAttribute("aria-label", "通知");
       } catch (requestError) {
+        renderSilence(null, false);
         if (requestError.status === 403) {
           trigger.hidden = true;
           return;
@@ -944,10 +961,34 @@
       }
     };
 
-    trigger.addEventListener("click", () => {
-      if (panel.hidden) {
-        load();
+    const changeSilence = async (end) => {
+      if (!silenceControls || changingSilence || !permissions?.has("monitor:operate")) return;
+      changingSilence = true;
+      const controls = [...silenceControls.elements];
+      controls.forEach((control) => { control.disabled = true; });
+      silenceControls.setAttribute("aria-busy", "true");
+      try {
+        const minutes = Number(silenceControls.elements.namedItem("minutes").value);
+        const state = await api("/api/v1/monitor/notifications/silence", end
+          ? {method: "DELETE"}
+          : {method: "PUT", body: JSON.stringify({minutes})});
+        renderSilence(state, true);
+        await load();
+      } catch (requestError) {
+        showNotice(error, requestError.message, true);
+      } finally {
+        controls.forEach((control) => { control.disabled = false; });
+        silenceControls.removeAttribute("aria-busy");
+        changingSilence = false;
       }
+    };
+    silenceControls?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void changeSilence(false);
+    });
+    silenceEnd?.addEventListener("click", () => { void changeSilence(true); });
+    trigger.addEventListener("click", () => {
+      void load();
       trigger.setAttribute("aria-expanded", "true");
     });
     document.querySelectorAll("[data-close-panel]").forEach((button) => {
