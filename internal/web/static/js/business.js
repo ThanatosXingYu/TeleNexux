@@ -1356,9 +1356,6 @@
         const value = (index, fallback = null) => (
           results[index]?.status === "fulfilled" ? results[index].value : fallback
         );
-        if (results[0]?.status !== "fulfilled") {
-          throw results[0].reason;
-        }
         const dashboard = value(0);
         const accounts = value(1, []);
         const report = value(2, {});
@@ -1370,11 +1367,11 @@
         const searchHealth = value(8);
         const evidenceManifest = value(9);
         const evidenceManifestFetched = results[9]?.status === "fulfilled";
-        const accountCount = Number(dashboard.account_count) || 0;
-        const onlineCount = Number(dashboard.online_count) || 0;
-        const monitorCount = Number(dashboard.monitor_count) || 0;
-        const todayCount = Number(dashboard.today_messages) || 0;
-        const alertCount = Number(dashboard.pending_alerts) || 0;
+        const accountCount = dashboard?.account_count ?? "—";
+        const onlineCount = dashboard?.online_count ?? "—";
+        const monitorCount = dashboard?.monitor_count ?? "—";
+        const todayCount = dashboard?.today_messages ?? "—";
+        const alertCount = dashboard?.pending_alerts ?? "—";
 
         setText("[data-dashboard-account-count]", accountCount, root);
         setText("[data-dashboard-online-count]", onlineCount, root);
@@ -1383,19 +1380,21 @@
         setText("[data-dashboard-message-count]", todayCount, root);
         setText("[data-dashboard-today-count]", todayCount, root);
         setText("[data-dashboard-alert-count]", alertCount, root);
-        setText("[data-dashboard-summary]", `${accountCount} 个账号 · ${onlineCount} 个在线 · ${monitorCount} 条监控规则`, root);
+        setText("[data-dashboard-summary]", dashboard
+          ? `${accountCount} 个账号 · ${onlineCount} 个在线 · ${monitorCount} 条监控规则`
+          : "平台统计读取失败，可在待处理队列中刷新。", root);
         setText("[data-dashboard-address]", window.location.host, root);
-        setText("[data-dashboard-updated]", `更新于 ${new Intl.DateTimeFormat("zh-CN", {
+        setText("[data-dashboard-updated]", !dashboard ? "读取失败" : `更新于 ${new Intl.DateTimeFormat("zh-CN", {
           hour: "2-digit",
           minute: "2-digit",
           hour12: false,
         }).format(new Date())}`, root);
 
         const serviceStatus = String(health?.status || "error");
-        const healthLabel = serviceStatus === "ok" ? "正常" : serviceStatus === "degraded" ? "部分可用" : "异常";
+        const healthLabel = !health.status ? "状态未知" : serviceStatus === "ok" ? "正常" : serviceStatus === "degraded" ? "部分可用" : "异常";
         setText("[data-dashboard-service]", serviceStatus === "ok" ? "服务运行正常" : `服务${healthLabel}`, root);
         setText("[data-dashboard-health]", healthLabel, root);
-        setText("[data-dashboard-telegram]", dashboard.telegram_ready ? "已配置" : "未配置", root);
+        setText("[data-dashboard-telegram]", !dashboard ? "状态未知" : dashboard.telegram_ready ? "已配置" : "未配置", root);
         renderPosture(
           accountHealth,
           targets,
@@ -1414,24 +1413,24 @@
 
         const accountTask = root.querySelector("[data-dashboard-account-task]");
         if (accountTask) {
-          accountTask.textContent = accountCount > 0 ? `${onlineCount} 个在线` : "待接入";
+          accountTask.textContent = !dashboard ? "状态未知" : accountCount > 0 ? `${onlineCount} 个在线` : "待接入";
           accountTask.className = `badge ${onlineCount > 0 ? "badge-blue" : "badge-neutral"}`;
         }
         const monitorTask = root.querySelector("[data-dashboard-monitor-task]");
         if (monitorTask) {
-          monitorTask.textContent = monitorCount > 0 ? `${monitorCount} 条启用` : "待创建";
+          monitorTask.textContent = !dashboard ? "状态未知" : monitorCount > 0 ? `${monitorCount} 条启用` : "待创建";
           monitorTask.className = `badge ${monitorCount > 0 ? "badge-blue" : "badge-neutral"}`;
         }
         const messageTask = root.querySelector("[data-dashboard-message-task]");
         if (messageTask) {
-          messageTask.textContent = todayCount > 0 ? `${todayCount} 条今日消息` : "暂无数据";
+          messageTask.textContent = !dashboard ? "状态未知" : todayCount > 0 ? `${todayCount} 条今日消息` : "暂无数据";
           messageTask.className = `badge ${todayCount > 0 ? "badge-blue" : "badge-neutral"}`;
         }
 
         renderChart(
           root.querySelector("[data-dashboard-chart]"),
           report?.by_day,
-          "最近 7 天还没有索引消息。",
+          value(2) ? "最近 7 天还没有索引消息。" : "本次未能读取消息趋势。",
         );
         const accountList = root.querySelector("[data-dashboard-accounts]");
         if (accountList) {
@@ -1442,7 +1441,7 @@
           accountList.replaceChildren(
             ...(recent.length
               ? recent.map(renderCompactAccount)
-              : [createEmptyCopy("还没有 Telegram 账号。")]),
+              : [createEmptyCopy(value(1) ? "还没有 Telegram 账号。" : "本次未能读取账号列表。")]),
           );
         }
         const alertList = root.querySelector("[data-dashboard-alerts]");
@@ -1451,7 +1450,7 @@
           alertList.replaceChildren(
             ...(alertItems.length
               ? alertItems.slice(0, 4).map(renderCompactAlert)
-              : [createEmptyCopy("当前没有待处理告警。")]),
+              : [createEmptyCopy(value(3) ? "当前没有待处理告警。" : "本次未能读取待处理告警。")]),
           );
         }
       } catch (error) {
