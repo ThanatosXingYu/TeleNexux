@@ -1672,7 +1672,8 @@
     const batchError = batchDialog?.querySelector("[data-collection-batch-error]");
     let accounts = [];
     let loading = false;
-    let lastPendingCount = null;
+    const refresh = document.querySelector("[data-monitor-refresh]");
+    const explanation = document.querySelector("[data-monitor-overview-explanation]");
 
     const renderRules = (rules) => {
       const accountMap = accountMapFrom(accounts);
@@ -2168,6 +2169,7 @@
       }
       loading = true;
       overview?.setAttribute("aria-busy", "true");
+      refresh.disabled = true;
       showNotice(notice);
       try {
         const [
@@ -2194,20 +2196,35 @@
           Array.isArray(targetsResult.value?.items) ? targetsResult.value.items : [];
         const center = centerResult.status === "fulfilled" ? centerResult.value : null;
         const status = statusResult.status === "fulfilled" ? statusResult.value : null;
-        renderRules(rules);
-        renderHealth(targets);
+        const available = (result) => result.status === "fulfilled";
+        const hideSection = (table, noItems, badge) => {
+          table.hidden = true;
+          noItems.hidden = true;
+          if (badge) {
+            badge.textContent = "读取失败";
+            badge.className = "badge badge-neutral";
+          }
+        };
+        if (available(rulesResult)) renderRules(rules);
+        else hideSection(wrap, empty);
+        if (available(targetsResult)) renderHealth(targets);
+        else {
+          hideSection(healthWrap, healthEmpty, healthState);
+          for (const metric of [overviewAttention, overviewFlood, overviewBacklog, overviewDelay]) {
+            metric.textContent = "—";
+            const tile = metric.closest(".monitor-health-metric");
+            tile.removeAttribute("aria-label");
+            tile.dataset.tone = "neutral";
+          }
+          overviewAttentionCopy.textContent = "采集目标读取失败";
+        }
         renderOverviewState(
           targetsResult.status === "fulfilled" ? targets : null,
           status,
           center,
         );
-        setText("[data-monitor-rule-count]", rules.length);
-        if (centerResult.status === "fulfilled") {
-          lastPendingCount = Number(center?.summary?.pending_alerts) || 0;
-          setText("[data-monitor-pending-count]", lastPendingCount);
-        } else if (lastPendingCount !== null) {
-          setText("[data-monitor-pending-count]", lastPendingCount);
-        }
+        setText("[data-monitor-rule-count]", available(rulesResult) ? rules.length : "—");
+        setText("[data-monitor-pending-count]", center?.summary?.pending_alerts ?? "—");
         if (status) {
           createMonitorStatus(status, notice);
           renderAccounts(Array.isArray(status.accounts)
@@ -2217,40 +2234,45 @@
             ? status.listeners
             : []);
         } else {
-          createMonitorStatus(null, notice);
-          renderAccounts([]);
-          renderListeners([]);
-          showNotice(notice, statusResult.reason.message, true);
+          setText("[data-monitor-state]", "读取失败");
+          document.querySelector("[data-monitor-scheduler-facts]")?.querySelectorAll("dd")
+            .forEach((fact) => { fact.textContent = "—"; });
+          hideSection(accountWrap, accountEmpty, accountState);
+          hideSection(listenerWrap, listenerEmpty, listenerState);
         }
         if (alertList) {
           alertList.replaceChildren(
             ...(alerts.length
               ? alerts.slice(0, 4).map(renderCompactAlert)
-              : [createEmptyCopy("当前没有待处理告警。")]),
+              : [createEmptyCopy(available(alertsResult) ? "当前没有待处理告警。" : "待处理告警读取失败。")]),
           );
         }
         const sectionErrors = [
           [rulesResult, "监控规则"],
           [alertsResult, "待处理告警"],
+          [statusResult, "调度和监听状态"],
+          [accountsResult, "账号名称"],
           [targetsResult, "采集目标"],
           [centerResult, "通知中心"],
         ]
           .filter(([result]) => result.status === "rejected")
-          .map(([result, label]) => `${label}：${result.reason.message}`);
-        if (centerResult.status === "rejected" && lastPendingCount === null) {
-          sectionErrors.push("待处理告警总数：暂时不可用");
-        }
-        if (sectionErrors.length) {
-          showNotice(notice, `${sectionErrors.join("；")}。其他区域仍显示上次读取结果。`, true);
-        }
+          .map(([, label]) => label);
+        renderOperationExplanation(explanation, sectionErrors.length ? {
+          happened: "部分监控数据读取失败。",
+          impact: sectionErrors.join("、"),
+          trust: "仍有数值的项目来自本次读取。缺失的指标无法用于判断采集是否正常。",
+          next: "点击“刷新状态”重新读取，持续失败时查看服务状态。",
+        } : null);
       } catch (requestError) {
         showNotice(notice, requestError.message, true);
       } finally {
         loading = false;
+        refresh.disabled = false;
         overview?.setAttribute("aria-busy", "false");
       }
     };
 
+    refresh.addEventListener("click", load);
     document.querySelector("[data-monitor-run]")?.addEventListener("click", async (event) => {
       const button = event.currentTarget;
       button.disabled = true;
@@ -3514,6 +3536,8 @@
     const empty = document.querySelector("[data-correlation-empty]");
     const error = document.querySelector("[data-correlation-error]");
     const warning = document.querySelector("[data-correlation-warning]");
+    const refresh = document.querySelector("[data-correlation-refresh]");
+    const explanation = document.querySelector("[data-correlation-explanation]");
     const days = document.querySelector("[data-correlation-days]");
     const type = document.querySelector("[data-correlation-type]");
     const dispositionNotice = document.querySelector("[data-correlation-disposition-notice]");
@@ -3676,6 +3700,8 @@
       const currentRequest = ++requestID;
       showNotice(error);
       showNotice(warning);
+      refresh.disabled = true;
+      list.setAttribute("aria-busy", "true");
       try {
         const query = new URLSearchParams({
           days: String(days?.value || "30"),
@@ -3689,6 +3715,7 @@
           return;
         }
         const groups = Array.isArray(payload?.groups) ? payload.groups : [];
+        renderOperationExplanation(explanation);
         list.replaceChildren(...groups.map(renderGroup));
         list.toggleAttribute("hidden", groups.length === 0);
         empty?.toggleAttribute("hidden", groups.length > 0);
@@ -3710,7 +3737,22 @@
         }
       } catch (requestError) {
         if (currentRequest === requestID) {
+          list.replaceChildren();
+          empty.hidden = true;
+          setText("[data-correlation-total]", "—");
+          setText("[data-correlation-scanned]", "分析未完成");
+          renderOperationExplanation(explanation, {
+            happened: "本次关联分析未取得结果。",
+            impact: "当前时间和类型筛选下的线索数量、来源和处置状态未知。",
+            trust: "读取失败无法证明没有线索。已有证据和人工处置记录仍可核查。",
+            next: "点击“重新分析”重试，或打开消息记录核对来源。",
+          });
           showNotice(error, requestError.message, true);
+        }
+      } finally {
+        if (currentRequest === requestID) {
+          refresh.disabled = false;
+          list.removeAttribute("aria-busy");
         }
       }
     };
@@ -4143,6 +4185,7 @@
     }
     const empty = document.querySelector("[data-case-empty]");
     const error = document.querySelector("[data-case-error]");
+    const explanation = document.querySelector("[data-case-explanation]");
     const detailEmpty = document.querySelector("[data-case-detail-empty]");
     const detailBody = document.querySelector("[data-case-detail-body]");
     const filter = document.querySelector("[data-case-filter]");
@@ -5025,22 +5068,31 @@
       });
     };
 
+    let detailRequest = 0;
     const loadCase = async (caseID) => {
+      const version = ++detailRequest;
       try {
         const detail = await api(`/api/v1/cases/${encodeURIComponent(caseID)}`);
-        if (!selectedCase || Number(selectedCase.id) !== Number(caseID)) {
+        if (version !== detailRequest || Number(selectedCase?.id) !== Number(caseID)) {
           return;
         }
+        renderOperationExplanation(explanation);
         selectedDetail = detail || {};
         selectedCase = detail?.case || selectedCase;
         renderDetail();
         renderCaseList();
         await loadClues(caseID);
       } catch (requestError) {
-        showNotice(error, `读取案件详情失败：${requestError.message}`, true);
-        if (selectedCase && Number(selectedCase.id) === Number(caseID)) {
-          renderDetailEmpty("案件详情读取失败", "请重试，或从左侧重新选择案件。");
-        }
+        if (version !== detailRequest || Number(selectedCase?.id) !== Number(caseID)) return;
+        selectedDetail = null;
+        renderDetailEmpty("案件详情读取失败", "可重新选择本案，或刷新案件列表。");
+        showNotice(error, requestError.message, true);
+        renderOperationExplanation(explanation, {
+          happened: "未能读取所选案件的详情。",
+          impact: "本案的证据引用、时间线和人工结论暂时不可核对。",
+          trust: "案件列表只提供摘要。此次读取无法确认详情是否完整。",
+          next: "重新选择本案或点击“刷新”。",
+        });
       }
     };
 
@@ -5050,6 +5102,7 @@
         return;
       }
       selectedCase = found;
+      renderOperationExplanation(explanation);
       selectedDetail = null;
       caseClues.caseID = 0;
       caseClues.items = [];
@@ -5080,6 +5133,7 @@
           return;
         }
         cases = Array.isArray(payload?.items) ? payload.items : [];
+        renderOperationExplanation(explanation);
         if (
           selectedCase &&
           !cases.some((item) => Number(item.id) === Number(selectedCase.id))
@@ -5096,6 +5150,18 @@
         }
       } catch (requestError) {
         if (currentRequest === requestID) {
+          ++detailRequest;
+          cases = [];
+          selectedCase = null;
+          selectedDetail = null;
+          setText("[data-case-total]", "—");
+          setText("[data-case-open-count]", "—");
+          renderOperationExplanation(explanation, {
+            happened: "案件列表读取失败。",
+            impact: "当前无法确认案件数量、状态和详情。",
+            trust: "本次读取没有改变案件及其引用，空白列表不能用于判断案件数量。",
+            next: "点击“刷新”重新读取案件列表。",
+          });
           showNotice(error, requestError.message, true);
           list.replaceChildren();
           list.toggleAttribute("hidden", true);
