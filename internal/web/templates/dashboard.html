@@ -51,6 +51,22 @@
     </div>
   </section>
 
+  <section class="card dashboard-queue" aria-label="待处理队列">
+    <div class="card-header">
+      <div>
+        <h2>待处理队列</h2>
+        <span class="muted" data-dashboard-queue-summary>正在汇总需要跟进的异常...</span>
+      </div>
+      <button class="button button-secondary" type="button" data-dashboard-refresh>
+        <span class="icon icon-refresh-cw" aria-hidden="true"></span>
+        刷新
+      </button>
+    </div>
+    <div class="dashboard-queue-list" data-dashboard-queue>
+      <p class="business-empty-copy">正在读取待处理项...</p>
+    </div>
+  </section>
+
   <section class="stats card dashboard-stats" aria-label="平台数据">
     <div class="card-header">
       <h2>平台数据</h2>
@@ -73,22 +89,6 @@
         <span class="stat-icon stat-red"><span class="icon icon-bell-ring" aria-hidden="true"></span></span>
         <span><strong data-dashboard-alert-count>—</strong><small>待处理告警</small></span>
       </a>
-    </div>
-  </section>
-
-  <section class="card dashboard-queue" aria-label="待处理队列">
-    <div class="card-header">
-      <div>
-        <h2>待处理队列</h2>
-        <span class="muted" data-dashboard-queue-summary>正在汇总需要跟进的异常...</span>
-      </div>
-      <button class="button button-secondary" type="button" data-dashboard-refresh>
-        <span class="icon icon-refresh-cw" aria-hidden="true"></span>
-        刷新
-      </button>
-    </div>
-    <div class="dashboard-queue-list" data-dashboard-queue>
-      <p class="business-empty-copy">正在读取待处理项...</p>
     </div>
   </section>
 

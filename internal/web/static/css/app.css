@@ -862,7 +862,7 @@ a {
 
 .dashboard-posture-stages {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   margin-top: 14px;
   overflow: hidden;

@@ -36,7 +36,7 @@
   </section>
   <div class="monitor-health-metrics">
     <a class="monitor-health-metric" href="/monitor#monitor-target-health">
-      <span class="monitor-health-metric-label">需关注目标</span>
+      <span class="monitor-health-metric-label">采集失败账号</span>
       <strong data-monitor-overview-attention>—</strong>
       <small data-monitor-overview-attention-copy>采集失败、积压或限流</small>
     </a>
@@ -46,9 +46,9 @@
       <small>受 Telegram 限流的目标</small>
     </a>
     <a class="monitor-health-metric" href="/monitor#monitor-target-health">
-      <span class="monitor-health-metric-label">积压目标</span>
+      <span class="monitor-health-metric-label">积压消息</span>
       <strong data-monitor-overview-backlog>—</strong>
-      <small>checkpoint 暂未追平</small>
+      <small>已知超出 checkpoint 的消息数</small>
     </a>
     <a class="monitor-health-metric" href="/monitor/alerts?state=pending&amp;delivery=failed">
       <span class="monitor-health-metric-label">投递失败</span>
@@ -62,44 +62,6 @@
     </a>
   </div>
 </section>
-
-<div class="business-overview-grid">
-  <section class="card">
-    <div class="card-header">
-      <h2>调度状态</h2>
-      <span class="badge badge-neutral" data-monitor-state>读取中</span>
-    </div>
-    <dl class="info-list" data-monitor-scheduler-facts>
-      <div><dt>上次开始</dt><dd data-monitor-started>—</dd></div>
-      <div><dt>上次完成</dt><dd data-monitor-finished>—</dd></div>
-      <div><dt>下次运行</dt><dd data-monitor-next>—</dd></div>
-      <div><dt>采集模式</dt><dd data-monitor-mode>—</dd></div>
-      <div><dt>更新 / 轮询触发</dt><dd data-monitor-trigger-counts>—</dd></div>
-      <div><dt>实时连接</dt><dd data-monitor-listeners>—</dd></div>
-      <div><dt>事件队列</dt><dd data-monitor-update-queue>—</dd></div>
-      <div><dt>采集目标</dt><dd data-monitor-targets>—</dd></div>
-      <div><dt>本轮待处理</dt><dd data-monitor-queued>—</dd></div>
-      <div><dt>积压目标</dt><dd data-monitor-backlog>—</dd></div>
-      <div><dt>最长成功延迟</dt><dd data-monitor-delay>—</dd></div>
-      <div><dt>连续失败</dt><dd data-monitor-failures>—</dd></div>
-      <div><dt>FloodWait 目标</dt><dd data-monitor-flood>—</dd></div>
-      <div><dt>最近成功</dt><dd data-monitor-success>—</dd></div>
-      <div><dt>待投递通知</dt><dd data-monitor-delivery-queued>—</dd></div>
-      <div><dt>投递失败</dt><dd data-monitor-delivery-failed>—</dd></div>
-      <div><dt>最早排队时间</dt><dd data-monitor-delivery-oldest>—</dd></div>
-      <div><dt>最近错误</dt><dd data-monitor-error>—</dd></div>
-    </dl>
-  </section>
-  <section class="card">
-    <div class="card-header">
-      <h2>最新告警</h2>
-      <a class="text-link" href="/monitor/alerts">全部告警</a>
-    </div>
-    <div class="business-compact-list" data-monitor-alerts>
-      <p class="business-empty-copy">正在读取告警...</p>
-    </div>
-  </section>
-</div>
 
 <section class="card" id="monitor-target-health">
   <div class="card-header">
@@ -166,11 +128,52 @@
   </div>
 </dialog>
 
+<div class="business-overview-grid">
+  <section class="card">
+    <div class="card-header">
+      <h2>调度状态</h2>
+      <span class="badge badge-neutral" data-monitor-state>读取中</span>
+    </div>
+    <details><summary>查看调度与队列明细</summary>
+    <dl class="info-list" data-monitor-scheduler-facts>
+      <div><dt>上次开始</dt><dd data-monitor-started>—</dd></div>
+      <div><dt>上次完成</dt><dd data-monitor-finished>—</dd></div>
+      <div><dt>下次运行</dt><dd data-monitor-next>—</dd></div>
+      <div><dt>采集模式</dt><dd data-monitor-mode>—</dd></div>
+      <div><dt>更新 / 轮询触发</dt><dd data-monitor-trigger-counts>—</dd></div>
+      <div><dt>实时连接</dt><dd data-monitor-listeners>—</dd></div>
+      <div><dt>事件队列</dt><dd data-monitor-update-queue>—</dd></div>
+      <div><dt>采集目标</dt><dd data-monitor-targets>—</dd></div>
+      <div><dt>本轮待处理</dt><dd data-monitor-queued>—</dd></div>
+      <div><dt>积压目标</dt><dd data-monitor-backlog>—</dd></div>
+      <div><dt>最长成功延迟</dt><dd data-monitor-delay>—</dd></div>
+      <div><dt>连续失败</dt><dd data-monitor-failures>—</dd></div>
+      <div><dt>FloodWait 目标</dt><dd data-monitor-flood>—</dd></div>
+      <div><dt>最近成功</dt><dd data-monitor-success>—</dd></div>
+      <div><dt>待投递通知</dt><dd data-monitor-delivery-queued>—</dd></div>
+      <div><dt>投递失败</dt><dd data-monitor-delivery-failed>—</dd></div>
+      <div><dt>最早排队时间</dt><dd data-monitor-delivery-oldest>—</dd></div>
+      <div><dt>最近错误</dt><dd data-monitor-error>—</dd></div>
+    </dl>
+    </details>
+  </section>
+  <section class="card">
+    <div class="card-header">
+      <h2>最新告警</h2>
+      <a class="text-link" href="/monitor/alerts">全部告警</a>
+    </div>
+    <div class="business-compact-list" data-monitor-alerts>
+      <p class="business-empty-copy">正在读取告警...</p>
+    </div>
+  </section>
+</div>
+
 <section class="card">
   <div class="card-header">
     <h2>实时监听健康</h2>
     <span class="badge badge-neutral" data-monitor-listener-state>读取中</span>
   </div>
+  <details><summary>查看监听器事件</summary>
   <div class="business-table-wrap" data-monitor-listener-wrap hidden>
     <table class="business-table">
       <thead><tr><th>账号</th><th>连接</th><th>事件</th><th>断开与补漏</th><th>最后事件</th><th>最近错误</th></tr></thead>
@@ -182,6 +185,7 @@
     <h2>尚未建立实时连接</h2>
     <p>账号完成首次采集后会保持独立长连接；周期性轮询始终作为补漏兜底。</p>
   </div>
+  </details>
 </section>
 
 <section class="card">

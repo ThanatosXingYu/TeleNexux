@@ -26,6 +26,7 @@ type CollectionTarget struct {
 	ConsecutiveFailures        int        `json:"consecutive_failures"`
 	LastError                  string     `json:"last_error,omitempty"`
 	BacklogDetected            bool       `json:"backlog_detected"`
+	KnownBacklogMessages       int        `json:"known_backlog_messages"`
 	FloodWait                  bool       `json:"flood_wait"`
 	NextCollectionAt           *time.Time `json:"next_collection_at,omitempty"`
 	LastSuccessfulAt           *time.Time `json:"last_successful_at,omitempty"`
@@ -109,6 +110,11 @@ SELECT r.account_id, r.peer_type, r.peer_id, MAX(r.peer_title),
 	COALESCE(c.consecutive_failures, 0),
 	COALESCE(c.last_error, ''),
 	COALESCE(c.backlog_detected, 0),
+	CASE WHEN c.backlog_detected = 1 THEN (
+		SELECT COUNT(*) FROM indexed_messages i WHERE i.account_id = r.account_id
+			AND i.peer_type = r.peer_type AND i.peer_id = r.peer_id
+			AND i.message_id > c.last_message_id AND i.deleted_at = ''
+	) ELSE 0 END,
 	COALESCE(st.next_collection_at, ''),
 	COALESCE(st.consecutive_failures, 0),
 	COALESCE(st.last_error, ''),
@@ -157,6 +163,7 @@ ORDER BY r.account_id, r.peer_type, r.peer_id`)
 			&target.ConsecutiveFailures,
 			&target.LastError,
 			&backlog,
+			&target.KnownBacklogMessages,
 			&nextCollection,
 			&target.AccountConsecutiveFailures,
 			&target.AccountLastError,

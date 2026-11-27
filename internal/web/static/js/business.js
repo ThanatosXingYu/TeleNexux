@@ -1199,6 +1199,10 @@
               "stat-orange",
               4,
             ));
+          } else if (!target.last_successful_at || Number(target.checkpoint_delay_seconds) >= 3600) {
+            items.push(queueItem("采集延迟",
+              `账号 ${target.account_id} · ${target.last_successful_at ? formatDuration(target.checkpoint_delay_seconds) + " 未成功采集" : "尚无成功批次"}`,
+              "/monitor#monitor-target-health", "stat-orange", 3));
           }
         });
       }
@@ -1793,7 +1797,10 @@
         (maximum, target) => Math.max(maximum, Number(target.checkpoint_delay_seconds) || 0),
         0,
       );
-      setText("[data-monitor-overview-attention]", attentionCount);
+      const failedAccounts = new Set(targets.filter((target) =>
+        Number(target.consecutive_failures) > 0 || Number(target.account_consecutive_failures) > 0
+      ).map((target) => String(target.account_id))).size;
+      setText("[data-monitor-overview-attention]", failedAccounts);
       setText(
         "[data-monitor-overview-attention-copy]",
         targets.length
@@ -1801,13 +1808,16 @@
           : "尚无启用的采集目标",
       );
       setText("[data-monitor-overview-flood]", floodCount);
-      setText("[data-monitor-overview-backlog]", backlogCount);
-      setText("[data-monitor-overview-delay]", formatDuration(maxDelay));
+      const knownBacklog = targets.reduce((sum, target) => sum + Number(target.known_backlog_messages || 0), 0);
+      const backlogLabel = backlogCount ? (knownBacklog ? `≥${knownBacklog}` : "待核对") : "0";
+      const delayLabel = targets.some((target) => target.last_successful_at) ? formatDuration(maxDelay) : "—";
+      setText("[data-monitor-overview-backlog]", backlogLabel);
+      setText("[data-monitor-overview-delay]", delayLabel);
       const metrics = overview?.querySelectorAll(".monitor-health-metric");
       if (metrics && metrics.length === 5) {
         metrics[0].dataset.tone = !targets.length
           ? "neutral"
-          : attentionCount > 0
+          : failedAccounts > 0
             ? "orange"
             : "green";
         metrics[1].dataset.tone = !targets.length
@@ -1829,11 +1839,11 @@
               : "green";
         metrics[4].dataset.tone = delayTone;
         const labels = [
-          `需关注目标 ${attentionCount} 个`,
+          `失败账号 ${failedAccounts} 个`,
           `FloodWait ${floodCount} 个`,
-          `积压目标 ${backlogCount} 个`,
+          `积压消息 ${backlogLabel}，涉及 ${backlogCount} 个目标`,
           "",
-          `最长采集延迟 ${formatDuration(maxDelay)}`,
+          `最长采集延迟 ${delayLabel}`,
         ];
         metrics.forEach((metric, index) => {
           if (labels[index]) {
@@ -1922,7 +1932,8 @@
       }
       const accountMap = accountMapFrom(accounts);
       accountBody.replaceChildren();
-      accountStates.forEach((item) => {
+      const priority = (item) => Number(Boolean(item.flood_wait || item.consecutive_failures > 0));
+      accountStates.slice().sort((a, b) => priority(b) - priority(a)).forEach((item) => {
         const account = accountMap.get(Number(item.account_id));
         const row = document.createElement("tr");
         appendCell(row, account ? accountLabel(account) : `账号 ${item.account_id}`);
