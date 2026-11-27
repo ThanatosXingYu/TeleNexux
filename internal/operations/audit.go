@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -38,6 +39,7 @@ type AuditEventInput struct {
 }
 
 type AuditFilter struct {
+	AccountID    int64
 	Actor        string
 	Method       string
 	ResourceType string
@@ -117,6 +119,11 @@ func (s *Service) ListAuditEvents(ctx context.Context, filter AuditFilter) (Audi
 	}
 	conditions := make([]string, 0, 7)
 	args := make([]any, 0, 9)
+	if filter.AccountID > 0 {
+		account := strconv.FormatInt(filter.AccountID, 10)
+		conditions = append(conditions, "((resource_type = 'account' AND resource_id = ?) OR (resource_type = 'chat' AND resource_id LIKE ?))")
+		args = append(args, account, account+"/%")
+	}
 	if filter.Activity == "all" {
 		var categories []string
 		for _, name := range []string{"audit", "retention", "deletion", "summary", "settings", "access"} {

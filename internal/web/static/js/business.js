@@ -479,47 +479,75 @@
   })[type] || type || "接口";
 
   const auditActionLabel = (method, route) => {
-    const value = String(route || "");
-    if (value.includes("/auth/login")) return "登录管理台";
-    if (value.includes("/auth/setup")) return "初始化管理员";
-    if (value.includes("/auth/logout")) return "退出登录";
-    if (value.includes("/audit/events")) return "读取操作审计";
-    if (value.includes("/monitor/notifications/") && value.includes("/retry")) return "重新投递通知";
-    if (value.includes("/cases/") && value.includes("/references")) return method === "DELETE" ? "移除案件引用" : "添加案件引用";
-    if (value.includes("/cases/") && value.includes("/events")) return "追加案件记录";
-    if (value.includes("/cases/") && method === "PATCH") return "更新调查案件";
-    if (value.includes("/cases")) return method === "POST" ? "创建调查案件" : "读取调查案件";
-    if (value.includes("/monitor/alerts/") && value.includes("/resolve")) return "解决告警";
-    if (value.includes("/monitor/alerts/")) return "更新告警";
-    if (value.includes("/monitor/rules/") && method === "DELETE") return "删除监控规则";
-    if (value.includes("/monitor/rules")) {
-      if (method === "GET") return "读取监控规则";
-      if (method === "POST") return "创建监控规则";
-      return "更新监控规则";
-    }
-    if (value.includes("/retention/legal-holds")) {
-      return method === "GET" ? "读取法律保留" : method === "DELETE" ? "解除法律保留" : "添加法律保留";
-    }
-    if (value.includes("/retention")) {
-      return method === "GET" ? "读取留存策略" : "修改留存策略";
-    }
-    if (value.includes("/messages") && value.includes("/delete")) return "删除消息";
-    if (value.includes("/messages") && value.includes("/forward")) return "转发消息";
-    if (value.includes("/messages")) return "操作消息";
-    if (value.includes("/accounts") && method === "DELETE") return "删除账号";
-    if (value.includes("/accounts") && method === "POST") return "添加或登录账号";
-    if (value.includes("/accounts") && method === "PATCH") return "修改账号";
-    if (value.includes("/accounts") && value.includes("/verify")) return "校验账号";
-    if (value.includes("/groups")) return method === "GET" ? "读取账号分组" : "修改账号分组";
-    if (value.includes("/settings")) return method === "GET" ? "读取系统配置" : "修改系统配置";
-    if (value.includes("/auth/users")) return "管理本地用户";
-    return {
-      GET: "读取数据",
-      POST: "执行操作",
-      PUT: "更新资源",
-      PATCH: "修改资源",
-      DELETE: "删除资源",
-    }[method] || method || "请求";
+    const path = String(route || "").replace(/^\/api\/v1\//, "")
+      .replace(/\/\d+(?=\/|$)/g, "/{id}");
+    const actions = {
+      "POST auth/login": "登录管理台",
+      "POST auth/setup": "初始化管理员",
+      "POST auth/logout": "退出登录",
+      "GET audit/events": "读取操作审计",
+      "GET auth/access": "查看角色权限",
+      "GET auth/users": "读取本地用户",
+      "POST auth/users": "创建本地用户",
+      "PATCH auth/users/{username}": "修改本地用户",
+      "GET accounts": "读取账号列表",
+      "POST accounts": "添加账号",
+      "GET accounts/{id}": "读取账号",
+      "PUT accounts/{id}": "修改账号",
+      "DELETE accounts/{id}": "删除账号",
+      "POST accounts/refresh": "批量校验账号",
+      "POST accounts/{id}/refresh": "校验账号",
+      "POST accounts/{id}/restore": "恢复账号",
+      "PUT accounts/{id}/proxy": "配置账号代理",
+      "DELETE accounts/{id}/proxy": "移除账号代理",
+      "POST accounts/{id}/proxy/check": "校验账号代理",
+      "PUT accounts/{id}/profile": "更新 Telegram 资料",
+      "GET accounts/{id}/chats": "读取会话",
+      "GET accounts/{id}/search": "搜索会话",
+      "GET accounts/{id}/chats/{peerType}/{peerID}/messages": "读取聊天记录",
+      "POST accounts/{id}/chats/{peerType}/{peerID}/messages/delete": "删除消息",
+      "POST accounts/{id}/chats/{peerType}/{peerID}/messages/forward": "转发消息",
+      "GET monitor/alerts": "读取告警列表",
+      "GET monitor/alerts/{id}": "读取告警详情",
+      "GET monitor/alerts/{id}/events": "读取告警历史",
+      "PATCH monitor/alerts/{id}": "更新告警",
+      "POST monitor/alerts/{id}/resolve": "解决告警",
+      "GET monitor/rules": "读取监控规则",
+      "POST monitor/rules": "创建监控规则",
+      "POST monitor/rules/preview": "预览监控规则",
+      "GET monitor/rules/{id}/versions": "读取规则版本",
+      "PATCH monitor/rules/{id}": "更新监控规则",
+      "PUT monitor/rules/{id}": "更新监控规则",
+      "DELETE monitor/rules/{id}": "删除监控规则",
+      "POST monitor/notifications/{id}/retry": "重新投递通知",
+      "PUT monitor/notifications/silence": "设置通知静默",
+      "DELETE monitor/notifications/silence": "解除通知静默",
+      "GET cases": "读取调查案件",
+      "GET cases/{id}": "读取调查案件",
+      "POST cases": "创建调查案件",
+      "PATCH cases/{id}": "更新调查案件",
+      "POST cases/{id}/events": "追加案件记录",
+      "POST cases/{id}/snapshots": "保存案件快照",
+      "POST cases/{id}/references": "添加案件引用",
+      "DELETE cases/{id}/references/{referenceID}": "移除案件引用",
+      "GET retention": "读取留存策略",
+      "PUT retention": "修改留存策略",
+      "GET retention/legal-holds": "读取法律保留",
+      "POST retention/legal-holds": "添加法律保留",
+      "DELETE retention/legal-holds/{id}": "解除法律保留",
+      "GET messages": "搜索消息",
+      "POST messages/cleanup": "请求清理消息",
+      "GET groups": "读取账号分组",
+      "POST groups": "创建账号分组",
+      "PUT groups/{id}/accounts": "更新分组成员",
+      "DELETE groups/{id}": "删除账号分组",
+      "GET settings": "读取系统配置",
+      "PUT settings": "修改系统配置",
+      "GET evidence/manifest": "读取证据摘要",
+    };
+    return actions[`${method} ${path}`] || ({
+      GET: "读取数据", POST: "执行操作", PUT: "更新资源", PATCH: "修改资源", DELETE: "删除资源",
+    })[method] || method || "请求";
   };
 
   const auditResourceLink = (item) => {
@@ -549,6 +577,8 @@
     } else if (type === "account_group") {
       link.href = "/accounts/groups";
       link.textContent = "打开账号分组";
+    } else {
+      return null;
     }
     return link;
   };

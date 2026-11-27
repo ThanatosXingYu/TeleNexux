@@ -654,6 +654,13 @@ func (a *API) listAuditEvents(w http.ResponseWriter, r *http.Request) {
 		Activity:     strings.TrimSpace(r.URL.Query().Get("activity")),
 	}
 	var err error
+	if r.URL.Query().Has("account_id") {
+		filter.AccountID, err = strconv.ParseInt(r.URL.Query().Get("account_id"), 10, 64)
+		if err != nil || filter.AccountID < 1 {
+			writeError(w, http.StatusBadRequest, "invalid_account_id", "账号 ID 必须是正整数")
+			return
+		}
+	}
 	if raw := strings.TrimSpace(r.URL.Query().Get("from")); raw != "" {
 		filter.OccurredFrom, err = time.Parse(time.RFC3339, raw)
 		if err != nil {

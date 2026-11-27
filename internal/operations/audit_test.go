@@ -131,6 +131,42 @@ func TestAuditEventRequiresIdentityAndClassifiesDeniedRequests(t *testing.T) {
 	}
 }
 
+func TestAuditAccountFilterIncludesOnlyOwnedResources(t *testing.T) {
+	ctx := context.Background()
+	service := newTestService(t)
+	for _, row := range []struct{ kind, id string }{
+		{"account", "42"}, {"chat", "42/user/123"}, {"account", "420"},
+		{"chat", "420/user/123"}, {"chat", "101/user/42"}, {"case", "42"},
+	} {
+		if err := service.RecordAudit(ctx, AuditEventInput{
+			RequestID: row.kind + "-" + row.id, Actor: "reader", Role: "viewer",
+			Method: "GET", Route: "/api/v1/test", StatusCode: 200,
+			ResourceType: row.kind, ResourceID: row.id,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, test := range []struct {
+		kind string
+		want []string
+	}{
+		{"", []string{"42/user/123", "42"}},
+		{"chat", []string{"42/user/123"}},
+	} {
+		page, err := service.ListAuditEvents(ctx, AuditFilter{AccountID: 42, ResourceType: test.kind})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, item := range page.Items {
+			got = append(got, item.ResourceID)
+		}
+		if !slices.Equal(got, test.want) {
+			t.Errorf("resource type %q returned %v, want %v", test.kind, got, test.want)
+		}
+	}
+}
+
 func TestAuditEventsSupportInvestigationFilters(t *testing.T) {
 	ctx := context.Background()
 	service := newTestService(t)

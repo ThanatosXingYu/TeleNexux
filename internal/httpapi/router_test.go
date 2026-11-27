@@ -827,6 +827,8 @@ func TestOperationAuditFiltersUseValidatedParameters(t *testing.T) {
 	}
 	for _, target := range []string{
 		"/api/v1/audit/events?outcome=unknown",
+		"/api/v1/audit/events?account_id=-1",
+		"/api/v1/audit/events?account_id=invalid",
 		"/api/v1/audit/events?activity=unknown",
 		"/api/v1/audit/events?from=not-a-time",
 		"/api/v1/audit/events?from=2026-11-21T00%3A00%3A00Z&to=2026-11-20T00%3A00%3A00Z",

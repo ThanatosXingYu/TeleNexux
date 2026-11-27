@@ -330,6 +330,14 @@ assert.equal(auditActionLabel("PUT", "/api/v1/retention"), "修改留存策略")
 assert.equal(auditActionLabel("POST", "/api/v1/retention/legal-holds"), "添加法律保留");
 assert.equal(auditActionLabel("DELETE", "/api/v1/retention/legal-holds/3"), "解除法律保留");
 assert.equal(auditActionLabel("PUT", "/api/v1/settings"), "修改系统配置");
+assert.equal(auditActionLabel("POST", "/api/v1/accounts/refresh"), "批量校验账号");
+assert.equal(auditActionLabel("POST", "/api/v1/accounts/{id}/refresh"), "校验账号");
+assert.equal(auditActionLabel("POST", "/api/v1/accounts/32/restore"), "恢复账号");
+assert.equal(auditActionLabel("DELETE", "/api/v1/accounts/{id}/proxy"), "移除账号代理");
+assert.equal(auditActionLabel("GET", "/api/v1/monitor/alerts/{id}"), "读取告警详情");
+assert.equal(auditActionLabel("GET", "/api/v1/monitor/alerts/19/events"), "读取告警历史");
+assert.equal(auditActionLabel("PATCH", "/api/v1/monitor/alerts/19"), "更新告警");
+assert.equal(auditActionLabel("POST", "/api/v1/monitor/rules/preview"), "预览监控规则");
 `
 	cmd := exec.Command("node", "-e", testScript)
 	output, err := cmd.CombinedOutput()
