@@ -823,6 +823,11 @@ assert.equal(
   "complete caches must keep the server cursor",
 );
 const added = items([170, 169, 101, 100], "incoming");
+assert.deepEqual(
+  __mergeIncrementalMessageItems(items([90, 168]), added, items([169, 170])).map((m) => m.id),
+  [90, 100, 101, 168, 169, 170],
+  "older incremental pages are outside the newest authoritative window",
+);
 const retained = items([1, 2, 3], "history");
 const merged = __mergeIncrementalMessageItems(
   retained,

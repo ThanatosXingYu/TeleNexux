@@ -1405,27 +1405,11 @@
     if (latestWindow.length === 0) {
       return added.length === 0 ? merged : mergeMessageItems(current, added);
     }
-    const latestByID = new Map(
-      latestWindow.map((message) => [Number(message.id), message]),
-    );
-    const addedByID = new Map(added.map((message) => [Number(message.id), message]));
     const windowOldest = latestWindow.reduce(
       (oldest, message) => Math.min(oldest, Number(message.id) || Infinity),
       Infinity,
     );
-    const addedNewest = Math.max(...added.map((message) => Number(message.id) || 0));
-    return merged
-      .filter((message) => {
-        const id = Number(message.id);
-        if (addedByID.has(id) && !latestByID.has(id)) {
-          return false;
-        }
-        if (id >= windowOldest && !latestByID.has(id)) {
-          return false;
-        }
-        return true;
-      })
-      .map((message) => latestByID.get(Number(message.id)) || message);
+    return mergeMessageItems(merged.filter((message) => Number(message.id) < windowOldest), latestWindow);
   };
 
   const requestMessagePage = async (chat, params) => requestJSON(
@@ -2363,8 +2347,7 @@
         const result = await loadIncrementalPages(chat, state.nextSinceID);
         added = result.added;
         latestWindow = result.latestWindow;
-        state.nextSinceID = result.nextSinceID;
-        payload = {items: added, latest_items: latestWindow};
+        payload = {items: added, latest_items: latestWindow, next_since_id: result.nextSinceID};
       } else {
         if (options.pivotMessageID) {
           params.set("before_id", String(options.pivotMessageID + 1));
@@ -2373,12 +2356,12 @@
         }
         payload = await requestMessagePage(chat, params);
         added = Array.isArray(payload?.items) ? payload.items.slice().reverse() : [];
-        if (latestPage && state.nextSinceID === 0) {
-          state.nextSinceID = newestID(added) || state.nextSinceID;
-        }
       }
       if (requestID !== state.messagesRequest || messageCacheKey() !== chatKey) {
         return;
+      }
+      if (latestPage && state.nextSinceID === 0) {
+        state.nextSinceID = newestID(added);
       }
       const items = added;
       const previousByID = new Map(previousMessages.map((message) => [Number(message.id), message]));
@@ -2700,10 +2683,8 @@
       }
       if (state.chats.length > 0) {
         renderChats();
-        if (state.account?.refresh_deferred) {
-          showToast("Telegram 暂时不可达，已保留缓存会话并在后台重试");
-          return false;
-        }
+        showNotice(elements.chatsError, "显示上次读取的会话，刷新失败：" + error.message);
+        return false;
       }
       state.chats = [];
       state.filteredChats = [];
