@@ -2,9 +2,51 @@ package operations
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
 	"time"
 )
+
+func TestSensitiveAuditFiltersBeforeLimit(t *testing.T) {
+	ctx := context.Background()
+	service := newTestService(t)
+	samples := []struct{ id, method, route string }{
+		{"config", "PUT", "/api/v1/settings"},
+		{"hold", "POST", "/api/v1/retention/legal-holds"},
+		{"summary", "GET", "/api/v1/evidence/manifest"},
+		{"remove", "POST", "/api/v1/accounts/{id}/chats/{peerType}/{peerID}/messages/delete"},
+		{"role", "PATCH", "/api/v1/auth/users/{username}"},
+		{"review", "GET", "/api/v1/audit/events"},
+		{"routine", "GET", "/api/v1/monitor/notifications"},
+	}
+	for _, s := range samples {
+		if err := service.RecordAudit(ctx, AuditEventInput{RequestID: s.id, Actor: "reader", Role: "viewer", Method: s.method, Route: s.route, StatusCode: 403}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for category, want := range map[string][]string{
+		"all": {"review", "role"}, "settings": {"config"}, "audit": {"review"}, "summary": {"summary"},
+		"deletion": {"remove"}, "access": {"role"}, "retention": {"hold"},
+	} {
+		t.Run(category, func(t *testing.T) {
+			page, err := service.ListAuditEvents(ctx, AuditFilter{Activity: category, Limit: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, e := range page.Items {
+				got = append(got, e.RequestID)
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("events = %v, want %v", got, want)
+			}
+		})
+	}
+	if _, err := service.ListAuditEvents(ctx, AuditFilter{Activity: "unsupported"}); !errors.Is(err, ErrAuditActivity) {
+		t.Fatalf("invalid category error = %v", err)
+	}
+}
 
 func TestAuditEventsAreRecordedAndAppendOnly(t *testing.T) {
 	ctx := context.Background()

@@ -221,6 +221,18 @@
           <h3>最近敏感操作</h3>
           <span class="muted" data-access-audit-summary>正在读取审计记录...</span>
         </div>
+        <label class="inline-filter">
+          <span>操作类型</span>
+          <select data-access-audit-activity>
+            <option value="all">全部敏感操作</option>
+            <option value="audit">读取操作审计</option>
+            <option value="retention">留存与法律保留变更</option>
+            <option value="deletion">删除与清理</option>
+            <option value="summary">读取证据摘要</option>
+            <option value="settings">修改运行配置</option>
+            <option value="access">维护用户与角色</option>
+          </select>
+        </label>
         <button class="button button-secondary" type="button" data-access-audit-refresh>
           <span class="icon icon-refresh-cw" aria-hidden="true"></span>
           刷新

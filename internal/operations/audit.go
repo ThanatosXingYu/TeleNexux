@@ -43,6 +43,7 @@ type AuditFilter struct {
 	ResourceType string
 	ResourceID   string
 	Outcome      string
+	Activity     string
 	OccurredFrom time.Time
 	OccurredTo   time.Time
 	Limit        int
@@ -53,6 +54,19 @@ type AuditPage struct {
 	Items  []AuditEvent `json:"items"`
 	Limit  int          `json:"limit"`
 	Offset int          `json:"offset"`
+}
+
+var ErrAuditActivity = errors.New("unknown sensitive audit activity")
+
+// Store only route templates in the classification, so historical events can
+// be filtered without reading request bodies or rewriting the audit trail.
+var auditActivities = map[string]string{
+	"audit":     `(route = '/api/v1/audit/events' AND method = 'GET')`,
+	"retention": `(route IN ('/api/v1/retention','/api/v1/retention/legal-holds','/api/v1/retention/legal-holds/{id}') AND method <> 'GET')`,
+	"deletion":  `(method = 'DELETE' OR (method = 'POST' AND route IN ('/api/v1/messages/cleanup','/api/v1/accounts/{id}/chats/{peerType}/{peerID}/messages/delete')))`,
+	"summary":   `(method = 'GET' AND route = '/api/v1/evidence/manifest')`,
+	"settings":  `(method = 'PUT' AND route = '/api/v1/settings')`,
+	"access":    `(method IN ('POST','PATCH') AND route IN ('/api/v1/auth/users','/api/v1/auth/users/{username}'))`,
 }
 
 func (s *Service) RecordAudit(ctx context.Context, input AuditEventInput) error {
@@ -103,6 +117,19 @@ func (s *Service) ListAuditEvents(ctx context.Context, filter AuditFilter) (Audi
 	}
 	conditions := make([]string, 0, 7)
 	args := make([]any, 0, 9)
+	if filter.Activity == "all" {
+		var categories []string
+		for _, name := range []string{"audit", "retention", "deletion", "summary", "settings", "access"} {
+			categories = append(categories, auditActivities[name])
+		}
+		conditions = append(conditions, "("+strings.Join(categories, " OR ")+")")
+	} else if filter.Activity != "" {
+		condition, ok := auditActivities[filter.Activity]
+		if !ok {
+			return AuditPage{}, ErrAuditActivity
+		}
+		conditions = append(conditions, condition)
+	}
 	if filter.Actor != "" {
 		conditions = append(conditions, "actor = ?")
 		args = append(args, truncate(filter.Actor, 64))

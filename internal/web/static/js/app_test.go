@@ -64,7 +64,7 @@ func TestScriptUsesOnlyReferencedControls(t *testing.T) {
 		`data-access-audit-body`,
 		`/api/v1/auth/session`,
 		`/api/v1/auth/access`,
-		`/api/v1/audit/events?limit=8&method=POST`,
+		`data-access-audit-activity`,
 		`permission_catalog`,
 		`current_role`,
 		`roles.map((role) => {`,

@@ -651,6 +651,7 @@ func (a *API) listAuditEvents(w http.ResponseWriter, r *http.Request) {
 		ResourceType: strings.TrimSpace(r.URL.Query().Get("resource_type")),
 		ResourceID:   strings.TrimSpace(r.URL.Query().Get("resource_id")),
 		Outcome:      strings.TrimSpace(r.URL.Query().Get("outcome")),
+		Activity:     strings.TrimSpace(r.URL.Query().Get("activity")),
 	}
 	var err error
 	if raw := strings.TrimSpace(r.URL.Query().Get("from")); raw != "" {
@@ -688,6 +689,10 @@ func (a *API) listAuditEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	page, err := a.operations.ListAuditEvents(r.Context(), filter)
 	if err != nil {
+		if errors.Is(err, operations.ErrAuditActivity) {
+			writeError(w, http.StatusBadRequest, "invalid_audit_activity", "不支持的敏感操作分类")
+			return
+		}
 		if strings.Contains(err.Error(), "outcome is invalid") {
 			writeError(w, http.StatusBadRequest, "invalid_outcome", "outcome must be success, denied or failure")
 			return

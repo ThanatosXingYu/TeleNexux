@@ -3305,6 +3305,7 @@
     const accessNotice = document.querySelector("[data-access-notice]");
     const accessAuditSummary = document.querySelector("[data-access-audit-summary]");
     const accessAuditBody = document.querySelector("[data-access-audit-body]");
+    const accessAuditActivity = document.querySelector("[data-access-audit-activity]");
     const accessAuditNotice = document.querySelector("[data-access-audit-notice]");
     const accessAuditRefresh = document.querySelector("[data-access-audit-refresh]");
     const accessAuditLink = document.querySelector(".access-audit-link");
@@ -3441,6 +3442,7 @@
     };
 
     const auditActionLabels = {
+      GET: "读取",
       DELETE: "删除",
       PATCH: "修改",
       POST: "创建或执行",
@@ -3459,6 +3461,15 @@
       notification_delivery: "通知投递",
       user: "本地用户",
     };
+    const sensitiveRouteLabels = {
+      "/api/v1/audit/events": "操作审计",
+      "/api/v1/evidence/manifest": "证据完整性摘要",
+      "/api/v1/settings": "运行配置",
+      "/api/v1/retention": "留存策略",
+      "/api/v1/retention/legal-holds": "法律保留",
+      "/api/v1/auth/users": "本地用户",
+      "/api/v1/auth/users/{username}": "用户与权限",
+    };
 
     const renderAccessRoles = (payload) => {
       if (!accessRoles) {
@@ -3471,6 +3482,10 @@
           .filter((item) => typeof item?.id === "string")
           .map((item) => [item.id, String(item.label || item.id)]),
       );
+      const sensitiveActions = {
+        "account:write": "维护、重新授权、删除和恢复本地账号",
+        "report:read": "查看报表和证据完整性摘要",
+      };
       accessRoles.replaceChildren(...roles.map((role) => {
         const roleID = String(role?.id || "");
         const card = element("article", "access-role-card");
@@ -3488,7 +3503,7 @@
           element("p", "", role?.scope || "服务端未授予额外资源范围。"),
         );
         const granted = (Array.isArray(role?.permissions) ? role.permissions : [])
-          .map((permission) => catalog.get(permission) || permission);
+          .map((permission) => sensitiveActions[permission] || catalog.get(permission) || permission);
         card.append(element(
           "small",
           "",
@@ -3517,7 +3532,7 @@
           const role = document.createElement("td");
           role.textContent = roleLabels[item.role] || item.role || "未知角色";
           const resource = document.createElement("td");
-          const resourceType = auditResourceLabels[item.resource_type] || item.resource_type || "系统接口";
+          const resourceType = sensitiveRouteLabels[item.route] || auditResourceLabels[item.resource_type] || item.resource_type || "系统接口";
           resource.textContent = `${auditActionLabels[item.method] || item.method || "访问"} · ${resourceType}${item.resource_id ? ` ${item.resource_id}` : ""}`;
           const outcome = document.createElement("td");
           const outcomeLabel = item.outcome === "success"
@@ -3542,32 +3557,21 @@
       }
       if (accessAuditSummary) {
         accessAuditSummary.textContent = items.length
-          ? `最近 ${items.length} 条创建、修改、删除或权限相关操作`
+          ? `最近 ${items.length} 条敏感操作`
           : "暂无最近敏感操作";
       }
     };
 
     const loadAccessAudit = async () => {
-      if (!accessAuditBody) {
+      if (!accessAuditBody || accessAuditRefresh?.disabled) {
         return;
       }
       accessAuditRefresh?.setAttribute("disabled", "");
+      accessAuditActivity?.setAttribute("disabled", "");
       showNotice(accessAuditNotice);
       try {
-        const [created, updated, removed] = await Promise.all([
-          requestJSON("/api/v1/audit/events?limit=8&method=POST"),
-          requestJSON("/api/v1/audit/events?limit=8&method=PATCH"),
-          requestJSON("/api/v1/audit/events?limit=8&method=DELETE"),
-        ]);
-        const payload = {
-          items: [
-            ...(Array.isArray(created?.items) ? created.items : []),
-            ...(Array.isArray(updated?.items) ? updated.items : []),
-            ...(Array.isArray(removed?.items) ? removed.items : []),
-          ]
-            .sort((left, right) => new Date(right.occurred_at) - new Date(left.occurred_at))
-            .slice(0, 8),
-        };
+        const query = new URLSearchParams({limit: "8", activity: accessAuditActivity?.value || "all"});
+        const payload = await requestJSON(`/api/v1/audit/events?${query}`);
         renderAccessAudit(payload);
         accessAuditLink?.removeAttribute("hidden");
       } catch (error) {
@@ -3601,6 +3605,7 @@
         showNotice(accessAuditNotice, error.message, true);
       } finally {
         accessAuditRefresh?.removeAttribute("disabled");
+        accessAuditActivity?.removeAttribute("disabled");
       }
     };
 
@@ -3769,6 +3774,7 @@
 
     authUserRefresh?.addEventListener("click", loadAuthUsers);
     accessAuditRefresh?.addEventListener("click", loadAccessAudit);
+    accessAuditActivity?.addEventListener("change", loadAccessAudit);
     accessAuditLink?.addEventListener("click", () => {
       if (!window.TeleNexusDirty?.confirmLeave()) {
         return;
