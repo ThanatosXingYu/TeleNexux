@@ -212,7 +212,7 @@ func TestTelegramClientDelegatesMessageDeletionToTelegram(t *testing.T) {
 		`filter((message) => requested.has(Number(message.id)))`,
 		`error.code === "message_delete_forbidden"`,
 		`error.code === "message_delete_failed"`,
-		`Login Code 等服务消息不能删除；其他消息可能受保护或当前账号无权限`,
+		`Telegram 拒绝删除所选消息`,
 		`Telegram 不支持仅删除频道消息的当前账号副本`,
 	} {
 		if !strings.Contains(script, behavior) {

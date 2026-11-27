@@ -381,7 +381,7 @@
     const fresh = Number.isFinite(verifiedAt) && Date.now() - verifiedAt <= 10 * 60 * 1000;
     const online = account.status === "online" &&
       (fresh || (Boolean(account.refresh_deferred) && Number.isFinite(verifiedAt)));
-    const stale = !online && ["online", "error"].includes(account.status);
+    const stale = !online && account.status === "online";
     const statusLabel = stale
       ? "状态待复核"
       : (account.refresh_deferred
@@ -2757,20 +2757,12 @@
         }
         state.account = account;
       }
-      const name = account.display_name || account.username || "Telegram 账号";
       const checkedAt = account.last_verified_at
         ? new Date(account.last_verified_at).getTime()
         : Number.NaN;
       const fresh = Number.isFinite(checkedAt) && Date.now() - checkedAt <= 10 * 60 * 1000;
       const online = account.status === "online" && fresh;
-      const stale = !online && ["online", "error"].includes(account.status);
-      const statusLabel = stale
-        ? "状态待复核"
-        : (account.refresh_deferred
-          ? "后台校验暂不可达"
-          : (statusLabels[account.status] || account.status));
-      renderAccountSummary({...account, refresh_deferred: account.refresh_deferred});
-      account = {...account, status: online ? "online" : (account.status || "error")};
+      const stale = !online && account.status === "online";
       state.account = account;
       state.accountVerified = online;
       renderAccountSummary(account);
@@ -2845,9 +2837,6 @@
 
   const markAccountUnavailable = (reason) => {
     const message = String(reason || "该账号当前不可用，请重新登录后再查看会话");
-    if (!elements.profileForm?.hidden && !profileDirty?.confirmLeave()) {
-      return;
-    }
     profileDirty?.deactivate();
     state.account = {
       ...(state.account || {id: accountID}),
@@ -3218,7 +3207,7 @@
         return;
       }
       const message = error.code === "message_delete_forbidden"
-        ? "Telegram 不允许删除该消息。Login Code 等服务消息不能删除；其他消息可能受保护或当前账号无权限。"
+        ? "Telegram 拒绝删除所选消息。服务消息可能受保护，或当前账号没有删除权限。"
         : error.code === "message_delete_rejected"
           ? "Telegram 未接受这次删除，请确认消息仍存在且当前账号有删除权限"
           : error.code === "message_delete_failed"
