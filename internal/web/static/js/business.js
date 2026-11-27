@@ -3223,7 +3223,7 @@
     let offset = 0;
     let total = 0;
     let requestID = 0;
-    let loading = false;
+    let activeSearch = null;
     let accounts = [];
     let savedViews = [];
     const limit = 50;
@@ -3467,15 +3467,17 @@
     };
 
     const load = async () => {
-      if (loading) {
-        return;
-      }
-      loading = true;
+      const key = JSON.stringify([filterState(), offset]);
+      if (activeSearch?.key === key) return;
+      activeSearch?.controller.abort();
+      const controller = new AbortController();
+      activeSearch = {key, controller};
       const currentRequest = ++requestID;
+      const query = queryFromForm();
+      form.setAttribute("aria-busy", "true");
       showNotice(error);
       try {
-        const query = queryFromForm();
-        const payload = await api(`/api/v1/messages?${query}`);
+        const payload = await api(`/api/v1/messages?${query}`, {signal: controller.signal});
         if (currentRequest !== requestID) {
           return;
         }
@@ -3523,11 +3525,17 @@
         }
       } catch (requestError) {
         if (currentRequest === requestID) {
+          body?.replaceChildren();
+          wrap.hidden = true;
+          empty.hidden = true;
+          pagination.hidden = true;
+          setText("[data-message-total]", "本次检索失败");
           showNotice(error, requestError.message, true);
         }
       } finally {
         if (currentRequest === requestID) {
-          loading = false;
+          activeSearch = null;
+          form.removeAttribute("aria-busy");
         }
       }
     };
