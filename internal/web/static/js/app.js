@@ -647,14 +647,7 @@
   let showDeletedAccounts = false;
   const selectedAccountIDs = new Set();
 
-  const showNotice = (element, message, isError = false) => {
-    if (!element) {
-      return;
-    }
-    element.textContent = message;
-    element.hidden = !message;
-    element.classList.toggle("form-notice-error", isError);
-  };
+  const {showNotice} = window.TeleNexusFeedback;
 
   const element = (tag, className = "", text = "") => {
     const node = document.createElement(tag);
@@ -3754,6 +3747,7 @@
       authUserRefresh?.setAttribute("disabled", "");
       try {
         renderAuthUsers(await requestJSON("/api/v1/auth/users"));
+        if (authUsersNotice?.classList.contains("form-notice-error")) showNotice(authUsersNotice);
       } catch (error) {
         if (authUsersState) {
           authUsersState.textContent = "读取失败";

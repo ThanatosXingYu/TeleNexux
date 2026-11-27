@@ -507,7 +507,7 @@ func TestGlobalNotificationFailureClearsStaleSummary(t *testing.T) {
 		`empty?.removeAttribute("hidden");`,
 		`emptyTitle.textContent = "通知读取失败";`,
 		`emptyCopy.textContent = "当前无法确认告警和投递状态，请稍后重试。";`,
-		`showNotice(error, requestError.message, true);`,
+		`通知中心读取失败：${requestError.message}`,
 	} {
 		if !strings.Contains(body, required) {
 			t.Errorf("global notification failure handling missing %q", required)

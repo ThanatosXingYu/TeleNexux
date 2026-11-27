@@ -5660,6 +5660,26 @@ a {
   background: #fffbe6;
 }
 
+.operation-feedback {
+  grid-column: 1 / -1;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.operation-feedback summary {
+  cursor: pointer;
+  padding-block: 4px;
+}
+
+.form-notice[hidden] + .operation-feedback {
+  display: none;
+}
+
+.operation-feedback .operation-explanation {
+  margin-top: 0;
+}
+
 .operation-explanation[data-tone="danger"] {
   border-color: #ffccc7;
   border-left-color: #cf1322;

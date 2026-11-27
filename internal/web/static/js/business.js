@@ -80,14 +80,7 @@
     return payload;
   };
 
-  const showNotice = (element, message = "", isError = false) => {
-    if (!element) {
-      return;
-    }
-    element.textContent = message;
-    element.hidden = !message;
-    element.classList.toggle("form-notice-error", isError);
-  };
+  const {showNotice, renderOperationExplanation} = window.TeleNexusFeedback;
 
   const showToast = (message) => {
     const toast = document.querySelector("[data-business-toast]");
@@ -177,23 +170,6 @@
     if (target) {
       target.textContent = String(value);
     }
-  };
-
-  const renderOperationExplanation = (root, explanation) => {
-    if (!root) {
-      return;
-    }
-    const details = {
-      happened: explanation?.happened || "",
-      impact: explanation?.impact || "",
-      trust: explanation?.trust || "",
-      next: explanation?.next || "",
-    };
-    Object.entries(details).forEach(([key, value]) => {
-      setText(`[data-explanation-${key}]`, value, root);
-    });
-    root.dataset.tone = explanation?.tone || "warning";
-    root.toggleAttribute("hidden", !Object.values(details).some(Boolean));
   };
 
   const accountLabel = (account) => (
@@ -716,7 +692,7 @@
           list.replaceChildren();
           empty?.setAttribute("hidden", "");
           pagination?.setAttribute("hidden", "");
-          permission?.removeAttribute("hidden");
+          showNotice(permission, "当前角色无权读取操作审计。", true);
           if (summary) summary.textContent = "当前角色无权读取操作审计。";
           return;
         }
@@ -945,7 +921,7 @@
         if (note) {
           note.hidden = true;
         }
-        showNotice(error, requestError.message, true);
+        showNotice(error);
         renderOperationExplanation(
           document.querySelector("[data-notification-explanation]"),
           {
@@ -3385,11 +3361,7 @@
           : "尚未重建",
       );
       const detail = health?.integrity_error || health?.last_rebuild_error || "";
-      showNotice(
-        indexError,
-        detail || (healthy ? "" : "全文索引与消息投影不一致；可按下方说明处理。"),
-        !healthy,
-      );
+      showNotice(indexError);
       const explanation = document.querySelector("[data-search-index-explanation]");
       if (healthy) {
         renderOperationExplanation(explanation);
@@ -3414,7 +3386,7 @@
           indexState.className = "badge badge-red";
           indexState.textContent = "状态不可用";
         }
-        showNotice(indexError, requestError.message, true);
+        showNotice(indexError);
         renderOperationExplanation(
           document.querySelector("[data-search-index-explanation]"),
           {
@@ -4202,12 +4174,11 @@
           setText("[data-correlation-total]", "—");
           setText("[data-correlation-scanned]", "分析未完成");
           renderOperationExplanation(explanation, {
-            happened: "本次关联分析未取得结果。",
+            happened: `本次关联分析未取得结果：${requestError.message}`,
             impact: "当前时间和类型筛选下的线索数量、来源和处置状态未知。",
             trust: "读取失败无法证明没有线索。已有证据和人工处置记录仍可核查。",
             next: "点击“重新分析”重试，或打开消息记录核对来源。",
           });
-          showNotice(error, requestError.message, true);
         }
       } finally {
         if (currentRequest === requestID) {
@@ -4402,7 +4373,6 @@
         if (currentRequest !== requestID) {
           return;
         }
-        showNotice(error, requestError.message, true);
         setText("[data-report-generated]", "读取失败");
         setText("[data-report-total]", "—");
         setText("[data-report-change]", "当前周期与上一周期均无法读取，请重试。");
@@ -5355,9 +5325,8 @@
         if (version !== detailRequest || Number(selectedCase?.id) !== Number(caseID)) return;
         selectedDetail = null;
         renderDetailEmpty("案件详情读取失败", "可重新选择本案，或刷新案件列表。");
-        showNotice(error, requestError.message, true);
         renderOperationExplanation(explanation, {
-          happened: "未能读取所选案件的详情。",
+          happened: `未能读取所选案件的详情：${requestError.message}`,
           impact: "本案的证据引用、时间线和人工结论暂时不可核对。",
           trust: "案件列表只提供摘要。此次读取无法确认详情是否完整。",
           next: "重新选择本案或点击“刷新”。",
@@ -5426,12 +5395,11 @@
           setText("[data-case-total]", "—");
           setText("[data-case-open-count]", "—");
           renderOperationExplanation(explanation, {
-            happened: "案件列表读取失败。",
+            happened: `案件列表读取失败：${requestError.message}`,
             impact: "当前无法确认案件数量、状态和详情。",
             trust: "本次读取没有改变案件及其引用，空白列表不能用于判断案件数量。",
             next: "点击“刷新”重新读取案件列表。",
           });
-          showNotice(error, requestError.message, true);
           list.replaceChildren();
           list.toggleAttribute("hidden", true);
           empty?.toggleAttribute("hidden", true);

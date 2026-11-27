@@ -9,10 +9,21 @@
     <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/static/css/app.css">
     <script src="/static/js/dirty_forms.js" defer></script>
+    <script src="/static/js/operation_feedback.js" defer></script>
     <script src="/static/js/app.js" defer></script>
     <script src="/static/js/business.js" defer></script>
   </head>
   <body>
+    <template data-operation-feedback-template>
+      <details class="operation-feedback">
+        <summary>影响范围与处理建议</summary>
+        <div class="operation-explanation">
+          <div><strong>影响范围</strong><p data-explanation-impact></p></div>
+          <div><strong>数据是否可信</strong><p data-explanation-trust></p></div>
+          <div><strong>下一步</strong><p data-explanation-next></p></div>
+        </div>
+      </details>
+    </template>
     <div class="app-shell" data-sidebar="expanded">
       <aside class="sidebar" id="sidebar" aria-label="主导航">
         <a class="brand" href="/" aria-label="TeleNexus 工作台">
