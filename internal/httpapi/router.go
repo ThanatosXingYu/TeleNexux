@@ -2331,6 +2331,8 @@ func managementPagePermissions() []managementPagePermission {
 		{pattern: "/reports", permission: auth.PermissionReportRead},
 		{pattern: "/cases", permission: auth.PermissionCaseRead},
 		{pattern: "/system", permission: auth.PermissionSettingsRead},
+		{pattern: "/system/display", permission: auth.PermissionSettingsRead},
+		{pattern: "/system/access", permission: auth.PermissionSettingsRead},
 		{pattern: "/system/health", permission: auth.PermissionHealthRead},
 		{pattern: "/system/audit", permission: auth.PermissionAuditRead},
 	}

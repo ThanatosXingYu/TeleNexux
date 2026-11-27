@@ -413,15 +413,6 @@ func TestSystemPageRendersEditableSettings(t *testing.T) {
 		`name="telegram_api_id"`,
 		`name="telegram_api_hash"`,
 		`name="http_addr"`,
-		`data-settings-tab="page"`,
-		`data-settings-panel="page"`,
-		`data-settings-tab="display">内容显示</button>`,
-		`data-settings-panel="display"`,
-		`data-settings-tab="access">角色与权限</button>`,
-		`data-settings-panel="access"`,
-		`data-access-roles`,
-		`data-access-audit-body`,
-		`data-page-setting="footer"`,
 		`data-settings-actions >`,
 	} {
 		if !strings.Contains(body, expected) {
@@ -456,7 +447,6 @@ func TestSystemHealthOpensServiceStatus(t *testing.T) {
 		`data-settings-tab="status">服务状态</button>`,
 		`data-health-checks`,
 		`class="submenu-item active" href="/system/health"`,
-		`data-settings-actions hidden>`,
 	} {
 		if !strings.Contains(body, expected) {
 			t.Errorf("health settings page missing %q", expected)
@@ -464,6 +454,43 @@ func TestSystemHealthOpensServiceStatus(t *testing.T) {
 	}
 	if !strings.Contains(body, `data-settings-panel="status" >`) {
 		t.Error("service status panel must be visible by default on /system/health")
+	}
+}
+
+func TestSystemWorkspacesRenderOnlyTheirOwnControls(t *testing.T) {
+	handler := newTestHandler(t)
+	for _, test := range []struct {
+		path       string
+		show, omit []string
+	}{
+		{"/system", []string{"data-settings-save"}, []string{"data-access-roles", "data-health-checks", "data-settings-panel=\"page\""}},
+		{"/system/display", []string{"data-page-setting=\"footer\"", "data-settings-panel=\"page\"", "data-settings-panel=\"display\""}, []string{"data-settings-save", "data-auth-users-body", "name=\"http_addr\""}},
+		{"/system/access", []string{"data-access-roles", "data-auth-users-body", "data-access-audit-body"}, []string{"data-settings-save", "data-health-checks", "name=\"http_addr\""}},
+		{"/system/health", []string{"data-health-checks"}, []string{"data-settings-save", "data-auth-users-body", "name=\"http_addr\""}},
+	} {
+		t.Run(test.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, test.path, nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d", rec.Code)
+			}
+			body := rec.Body.String()
+			for _, marker := range test.show {
+				if !strings.Contains(body, marker) {
+					t.Errorf("missing %s", marker)
+				}
+			}
+			for _, marker := range test.omit {
+				if strings.Contains(body, marker) {
+					t.Errorf("unexpected %s", marker)
+				}
+			}
+		})
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/system?tab=display", nil))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/system/display?tab=display" {
+		t.Errorf("legacy tab destination %d %s", rec.Code, rec.Header().Get("Location"))
 	}
 }
 

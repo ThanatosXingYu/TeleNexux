@@ -3260,8 +3260,6 @@
     const accessAuditRefresh = document.querySelector("[data-access-audit-refresh]");
     const accessAuditLink = document.querySelector(".access-audit-link");
     const readOnlySettingsTabs = new Set(["page", "display", "device", "security", "access", "status"]);
-    let canWriteSettings = false;
-    let permissionsLoaded = false;
     const settingsDirty = window.TeleNexusDirty?.register(settingsForm);
     settingsDirty?.setActive(false);
 
@@ -3282,7 +3280,7 @@
       });
       settingsActions?.toggleAttribute(
         "hidden",
-        readOnlySettingsTabs.has(name) || (permissionsLoaded && !canWriteSettings),
+        readOnlySettingsTabs.has(name),
       );
       if (updateURL) {
         const url = new URL(window.location.href);
@@ -3838,25 +3836,17 @@
         button?.removeAttribute("disabled");
       }
     });
-    loadSettings();
-    loadHealth();
-    loadAuthUsers();
-    requestJSON("/api/v1/auth/session")
-      .then((session) => {
-        const permissions = Array.isArray(session?.permissions)
-          ? new Set(session.permissions)
-          : new Set();
-        canWriteSettings = permissions.has("settings:write");
-        permissionsLoaded = true;
-        activateSettingsTab(
-          settingsTabs.find((button) => button.classList.contains("active"))
-            ?.dataset.settingsTab || "basic",
-        );
-      })
-      .catch((error) => showNotice(accessNotice, error.message, true));
-    requestJSON("/api/v1/auth/access")
-      .then(renderAccessRoles)
-      .catch((error) => showNotice(accessNotice, error.message, true));
-    loadAccessAudit();
+    if (settingsState || healthStatus) loadSettings();
+    if (healthStatus) loadHealth();
+    if (authUsersBody) loadAuthUsers();
+    if (accessRoles) {
+      requestJSON("/api/v1/auth/access")
+        .then(renderAccessRoles)
+        .catch((error) => {
+          accessRoles.replaceChildren();
+          showNotice(accessNotice, error.message, true);
+        });
+    }
+    if (accessAuditBody) loadAccessAudit();
   }
 })();

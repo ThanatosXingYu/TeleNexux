@@ -976,10 +976,17 @@ func TestManagementPagesRequireTheirReadPermission(t *testing.T) {
 		{name: "reports", path: "/reports", permission: auth.PermissionReportRead},
 		{name: "cases", path: "/cases", permission: auth.PermissionCaseRead},
 		{name: "settings", path: "/system", permission: auth.PermissionSettingsRead},
+		{name: "display", path: "/system/display", permission: auth.PermissionSettingsRead},
+		{name: "access", path: "/system/access", permission: auth.PermissionSettingsRead},
 		{name: "audit", path: "/system/audit", permission: auth.PermissionAuditRead},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			anonymous := httptest.NewRecorder()
+			api.Handler().ServeHTTP(anonymous, httptest.NewRequest(http.MethodGet, test.path, nil))
+			if loc := anonymous.Header().Get("Location"); loc != "/login" {
+				t.Fatalf("anonymous location = %q, want /login", loc)
+			}
 			for _, role := range []string{auth.RoleOperator, auth.RoleViewer} {
 				t.Run(role, func(t *testing.T) {
 					token := operatorToken
@@ -998,6 +1005,12 @@ func TestManagementPagesRequireTheirReadPermission(t *testing.T) {
 					if !wantDenied && recorder.Code != http.StatusOK {
 						t.Fatalf("%s for %s status = %d, want 200; body: %s",
 							test.path, role, recorder.Code, recorder.Body.String())
+					}
+					if test.path == "/system/access" {
+						body := recorder.Body.String()
+						if !strings.Contains(body, "data-access-roles") || strings.Contains(body, "data-auth-users-body") || strings.Contains(body, "data-access-audit-body") {
+							t.Fatal("read-only role visibility must exclude audit records and user management")
+						}
 					}
 				})
 			}

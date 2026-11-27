@@ -1,21 +1,16 @@
 {{define "system.html"}}
 <section class="account-toolbar settings-toolbar" aria-label="系统配置操作">
   <div class="settings-tabs" role="tablist" aria-label="系统配置分类">
-    <button id="settings-tab-basic" class="{{if eq .SettingsTab "basic"}}active{{end}}" type="button" role="tab" aria-controls="settings-panel-basic" aria-selected="{{if eq .SettingsTab "basic"}}true{{else}}false{{end}}" data-settings-tab="basic">基础配置</button>
-    <button id="settings-tab-telegram" class="{{if eq .SettingsTab "telegram"}}active{{end}}" type="button" role="tab" aria-controls="settings-panel-telegram" aria-selected="{{if eq .SettingsTab "telegram"}}true{{else}}false{{end}}" data-settings-tab="telegram">Telegram 应用</button>
-    <button id="settings-tab-page" class="{{if eq .SettingsTab "page"}}active{{end}}" type="button" role="tab" aria-controls="settings-panel-page" aria-selected="{{if eq .SettingsTab "page"}}true{{else}}false{{end}}" data-settings-tab="page">页面配置</button>
-    <button id="settings-tab-display" class="{{if eq .SettingsTab "display"}}active{{end}}" type="button" role="tab" aria-controls="settings-panel-display" aria-selected="{{if eq .SettingsTab "display"}}true{{else}}false{{end}}" data-settings-tab="display">内容显示</button>
-    <button id="settings-tab-runtime" class="{{if eq .SettingsTab "runtime"}}active{{end}}" type="button" role="tab" aria-controls="settings-panel-runtime" aria-selected="{{if eq .SettingsTab "runtime"}}true{{else}}false{{end}}" data-settings-tab="runtime">运行参数</button>
-    <button id="settings-tab-device" class="{{if eq .SettingsTab "device"}}active{{end}}" type="button" role="tab" aria-controls="settings-panel-device" aria-selected="{{if eq .SettingsTab "device"}}true{{else}}false{{end}}" data-settings-tab="device">设备身份</button>
-    <button id="settings-tab-security" class="{{if eq .SettingsTab "security"}}active{{end}}" type="button" role="tab" aria-controls="settings-panel-security" aria-selected="{{if eq .SettingsTab "security"}}true{{else}}false{{end}}" data-settings-tab="security">登录与安全</button>
-    <button id="settings-tab-access" class="{{if eq .SettingsTab "access"}}active{{end}}" type="button" role="tab" aria-controls="settings-panel-access" aria-selected="{{if eq .SettingsTab "access"}}true{{else}}false{{end}}" data-settings-tab="access">角色与权限</button>
-    <button id="settings-tab-status" class="{{if eq .SettingsTab "status"}}active{{end}}" type="button" role="tab" aria-controls="settings-panel-status" aria-selected="{{if eq .SettingsTab "status"}}true{{else}}false{{end}}" data-settings-tab="status">服务状态</button>
+    {{range .SettingsTabs}}
+    <button id="settings-tab-{{.Key}}" class="{{if eq $.SettingsTab .Key}}active{{end}}" type="button" role="tab" aria-controls="settings-panel-{{.Key}}" aria-selected="{{eq $.SettingsTab .Key}}" data-settings-tab="{{.Key}}">{{.Label}}</button>
+    {{end}}
   </div>
-  <span class="badge badge-neutral" data-settings-state>读取中</span>
+  {{if .ShowsTab "basic"}}<span class="badge badge-neutral" data-settings-state>读取中</span>{{end}}
 </section>
 
 <div class="settings-form" data-settings-form data-dirty-scope>
   <div class="settings-layout settings-tabbed-layout">
+    {{if .ShowsTab "basic"}}
     <section id="settings-panel-basic" class="card settings-card" role="tabpanel" aria-labelledby="settings-tab-basic" data-settings-panel="basic" {{if ne .SettingsTab "basic"}}hidden{{end}}>
       <div class="card-header">
         <div>
@@ -27,7 +22,7 @@
       <div class="form-grid">
         <label class="field">
           <span>HTTP 监听地址</span>
-          <input name="http_addr" type="text" placeholder="127.0.0.1:9487" data-dirty-control>
+          <input name="http_addr" {{if not (.Can "settings:write")}}disabled{{end}} type="text" placeholder="127.0.0.1:9487" data-dirty-control>
           <small class="field-hint">修改后必须重启 Go 服务才能生效。</small>
         </label>
         <div class="field environment-note">
@@ -38,11 +33,13 @@
       </div>
       <label class="field">
         <span>运行环境</span>
-        <input name="app_env" type="text" maxlength="32" placeholder="development" data-dirty-control>
+        <input name="app_env" {{if not (.Can "settings:write")}}disabled{{end}} type="text" maxlength="32" placeholder="development" data-dirty-control>
         <small class="field-hint">例如 development、staging 或 production。</small>
       </label>
     </section>
+    {{end}}
 
+    {{if .ShowsTab "telegram"}}
     <section id="settings-panel-telegram" class="card settings-card" role="tabpanel" aria-labelledby="settings-tab-telegram" data-settings-panel="telegram" {{if ne .SettingsTab "telegram"}}hidden{{end}}>
       <div class="card-header">
         <div>
@@ -54,17 +51,19 @@
       <div class="form-grid">
         <label class="field">
           <span>Telegram API ID</span>
-          <input name="telegram_api_id" type="number" min="0" inputmode="numeric" placeholder="例如 12345678" data-dirty-control>
+          <input name="telegram_api_id" {{if not (.Can "settings:write")}}disabled{{end}} type="number" min="0" inputmode="numeric" placeholder="例如 12345678" data-dirty-control>
         </label>
         <label class="field">
           <span>Telegram API Hash</span>
-          <input name="telegram_api_hash" type="password" autocomplete="new-password" data-dirty-control
+          <input name="telegram_api_hash" {{if not (.Can "settings:write")}}disabled{{end}} type="password" autocomplete="new-password" data-dirty-control
             placeholder="留空则保留已配置的 Hash">
-          <small class="field-hint" data-api-hash-state>尚未配置</small>
+          <small class="field-hint" data-api-hash-state>读取中</small>
         </label>
       </div>
     </section>
+    {{end}}
 
+    {{if .ShowsTab "page"}}
     <section id="settings-panel-page" class="card settings-card" role="tabpanel" aria-labelledby="settings-tab-page" data-settings-panel="page" {{if ne .SettingsTab "page"}}hidden{{end}}>
       <div class="card-header">
         <div>
@@ -82,7 +81,9 @@
         开关修改后立即保存到当前浏览器，不需要点击页面底部的保存按钮。
       </p>
     </section>
+    {{end}}
 
+    {{if .ShowsTab "display"}}
     <section id="settings-panel-display" class="card settings-card" role="tabpanel" aria-labelledby="settings-tab-display" data-settings-panel="display" {{if ne .SettingsTab "display"}}hidden{{end}}>
       <div class="card-header">
         <div>
@@ -96,7 +97,9 @@
         <label class="setting-row"><span>显示页面页脚</span><input type="checkbox" checked data-page-setting="footer"></label>
       </div>
     </section>
+    {{end}}
 
+    {{if .ShowsTab "runtime"}}
     <section id="settings-panel-runtime" class="card settings-card" role="tabpanel" aria-labelledby="settings-tab-runtime" data-settings-panel="runtime" {{if ne .SettingsTab "runtime"}}hidden{{end}}>
       <div class="card-header">
         <div>
@@ -107,7 +110,7 @@
       </div>
       <label class="field">
         <span>日志级别</span>
-        <select name="log_level" data-dirty-control>
+        <select name="log_level" {{if not (.Can "settings:write")}}disabled{{end}} data-dirty-control>
           <option value="debug">debug</option>
           <option value="info">info</option>
           <option value="warn">warn</option>
@@ -119,7 +122,9 @@
         <p data-restart-note>尚未修改运行参数。</p>
       </div>
     </section>
+    {{end}}
 
+    {{if .ShowsTab "device"}}
     <section id="settings-panel-device" class="card settings-card" role="tabpanel" aria-labelledby="settings-tab-device" data-settings-panel="device" {{if ne .SettingsTab "device"}}hidden{{end}}>
       <div class="card-header">
         <div>
@@ -133,7 +138,9 @@
         <p>每次新登录会从多个 iPhone 型号、iOS 版本和 Telegram iOS 版本中随机选择，并在该账号的授权会话中保持不变。</p>
       </div>
     </section>
+    {{end}}
 
+    {{if .ShowsTab "security"}}
     <section id="settings-panel-security" class="card settings-card" role="tabpanel" aria-labelledby="settings-tab-security" data-settings-panel="security" {{if ne .SettingsTab "security"}}hidden{{end}}>
       <div class="card-header">
         <div>
@@ -191,7 +198,9 @@
         <li>会话失效后，账号状态会持久化为已掉线，重新授权成功后才恢复在线。</li>
       </ul>
     </section>
+    {{end}}
 
+    {{if .ShowsTab "access"}}
     <section id="settings-panel-access" class="card settings-card" role="tabpanel" aria-labelledby="settings-tab-access" data-settings-panel="access" {{if ne .SettingsTab "access"}}hidden{{end}}>
       <div class="card-header">
         <div>
@@ -206,6 +215,7 @@
           <strong>正在读取角色权限...</strong>
         </article>
       </div>
+      {{if .Can "audit:read"}}
       <div class="settings-user-toolbar access-audit-toolbar">
         <div>
           <h3>最近敏感操作</h3>
@@ -228,8 +238,11 @@
       </div>
       <p class="form-notice form-notice-error" data-access-audit-notice hidden></p>
       <button class="text-link access-audit-link" type="button" data-access-audit-link hidden>打开完整操作审计</button>
+      {{else}}<p class="field-hint">最近敏感操作仅对持有审计读取权限的用户可见。</p>{{end}}
     </section>
+    {{end}}
 
+    {{if .ShowsTab "status"}}
     <section id="settings-panel-status" class="card settings-card" role="tabpanel" aria-labelledby="settings-tab-status" data-settings-panel="status" {{if ne .SettingsTab "status"}}hidden{{end}}>
       <div class="card-header">
         <div>
@@ -243,7 +256,7 @@
         <div><dt>检测时间</dt><dd><time data-health-checked>—</time></dd></div>
         <div><dt>Telegram 登录</dt><dd data-telegram-login-state>检查中</dd></div>
         <div><dt>API Hash</dt><dd data-api-hash-state>尚未配置</dd></div>
-        <div><dt>配置生效</dt><dd data-restart-note>当前配置已生效</dd></div>
+        <div><dt>配置生效</dt><dd data-restart-note>读取中</dd></div>
       </dl>
       <div class="health-checks">
         <div class="card-header">
@@ -255,14 +268,17 @@
         </ul>
       </div>
     </section>
+    {{end}}
 
-    <div class="settings-actions" data-settings-actions {{if or (eq .SettingsTab "page") (eq .SettingsTab "display") (eq .SettingsTab "device") (eq .SettingsTab "security") (eq .SettingsTab "access") (eq .SettingsTab "status")}}hidden{{end}}>
+    {{if and (.ShowsTab "basic") (.Can "settings:write")}}
+    <div class="settings-actions" data-settings-actions {{if eq .SettingsTab "device"}}hidden{{end}}>
       <button class="button button-primary" type="button" data-settings-save>
         <span class="icon icon-circle-check" aria-hidden="true"></span>
         保存设置
       </button>
-      <p class="form-notice" data-settings-notice hidden></p>
     </div>
+    {{end}}
+    <p class="form-notice" data-settings-notice hidden></p>
   </div>
 </div>
 {{end}}

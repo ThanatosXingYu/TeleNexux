@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -17,19 +18,32 @@ import (
 var assets embed.FS
 
 type pageData struct {
-	Title       string
-	Section     string
-	Description string
-	ActivePath  string
-	TabPath     string
-	Page        string
-	SettingsTab string
-	Breadcrumbs []breadcrumb
-	Navigation  []navGroup
-	SearchItems []navItem
-	Account     accountSummary
-	AccountID   int64
-	Permissions []string
+	Title        string
+	Section      string
+	Description  string
+	ActivePath   string
+	TabPath      string
+	Page         string
+	SettingsTab  string
+	SettingsTabs []settingsTab
+	Breadcrumbs  []breadcrumb
+	Navigation   []navGroup
+	SearchItems  []navItem
+	Account      accountSummary
+	AccountID    int64
+	Permissions  []string
+}
+
+type settingsTab struct {
+	Key, Label string
+}
+
+func (p pageData) ShowsTab(key string) bool {
+	return slices.ContainsFunc(p.SettingsTabs, func(tab settingsTab) bool { return tab.Key == key })
+}
+
+func (p pageData) Can(permission string) bool {
+	return slices.Contains(p.Permissions, permission)
 }
 
 type breadcrumb struct {
@@ -117,23 +131,17 @@ func (r *Renderer) handler(session Session) http.Handler {
 		r.accountDetail(w, req, sessionForRequest(req, session))
 	})
 	for _, page := range pages {
-		if page.Path == "/accounts" || page.Path == "/system" ||
-			page.Path == "/system/health" || page.Path == "/system/audit" {
+		if page.Path == "/accounts" {
 			continue
 		}
 		mux.HandleFunc("GET "+page.Path, func(w http.ResponseWriter, req *http.Request) {
+			if page.Page == "system" {
+				r.system(page, w, req, sessionForRequest(req, session))
+				return
+			}
 			r.businessPage(page, sessionForRequest(req, session))(w, req)
 		})
 	}
-	mux.HandleFunc("GET /system", func(w http.ResponseWriter, req *http.Request) {
-		r.system(w, req, sessionForRequest(req, session))
-	})
-	mux.HandleFunc("GET /system/health", func(w http.ResponseWriter, req *http.Request) {
-		r.healthSettings(w, req, sessionForRequest(req, session))
-	})
-	mux.HandleFunc("GET /system/audit", func(w http.ResponseWriter, req *http.Request) {
-		r.auditSettings(w, req, sessionForRequest(req, session))
-	})
 	return secureHeaders(mux)
 }
 
@@ -176,6 +184,7 @@ func (r *Renderer) accounts(w http.ResponseWriter, _ *http.Request, session Sess
 		Page:        "accounts",
 		Navigation:  navigation("/accounts", session),
 		Breadcrumbs: []breadcrumb{{Label: "工作台", Path: "/"}, {Label: "账号管理"}, {Label: "账号列表"}},
+		Permissions: session.Permissions,
 		Account:     accountForSession(session),
 	})
 }
@@ -213,47 +222,46 @@ func (r *Renderer) accountWorkspace(w http.ResponseWriter, req *http.Request, se
 	}
 }
 
-func (r *Renderer) system(w http.ResponseWriter, _ *http.Request, session Session) {
-	r.render(w, pageData{
-		Title:       "系统管理",
-		Section:     "系统管理",
-		Description: "配置运行环境、Telegram 凭据、页面布局和服务监听地址",
-		ActivePath:  "/system",
-		TabPath:     "/system",
-		Page:        "system",
-		SettingsTab: "basic",
-		Navigation:  navigation("/system", session),
-		Breadcrumbs: []breadcrumb{{Label: "工作台", Path: "/"}, {Label: "系统管理"}, {Label: "基础配置"}},
-		Account:     accountForSession(session),
-	})
+var systemTabs = map[string][]settingsTab{
+	"/system":         {{"basic", "基础配置"}, {"telegram", "Telegram 应用"}, {"runtime", "运行参数"}, {"device", "设备身份"}},
+	"/system/display": {{"page", "页面配置"}, {"display", "内容显示"}},
+	"/system/access":  {{"access", "角色与权限"}, {"security", "登录与安全"}},
+	"/system/health":  {{"status", "服务状态"}},
 }
 
-func (r *Renderer) healthSettings(w http.ResponseWriter, _ *http.Request, session Session) {
+func (r *Renderer) system(page pageDefinition, w http.ResponseWriter, req *http.Request, session Session) {
+	tabs := systemTabs[page.Path]
+	requested := req.URL.Query().Get("tab")
+	if page.Path == "/system" && requested != "" {
+		for path, legacyTabs := range systemTabs {
+			if path != page.Path && slices.ContainsFunc(legacyTabs, func(t settingsTab) bool { return t.Key == requested }) {
+				http.Redirect(w, req, path+"?tab="+requested, http.StatusSeeOther)
+				return
+			}
+		}
+	}
+	if page.Path == "/system/access" && !hasPermission(session, auth.PermissionUserRead) {
+		tabs = tabs[:1]
+	}
+	active := tabs[0].Key
+	for _, tab := range tabs {
+		if tab.Key == requested {
+			active = requested
+		}
+	}
 	r.render(w, pageData{
-		Title:       "服务状态",
-		Section:     "服务状态",
-		Description: "查看 Go 服务、SQLite、Telegram 会话和运行配置状态",
-		ActivePath:  "/system/health",
-		TabPath:     "/system/health",
-		Page:        "system",
-		SettingsTab: "status",
-		Navigation:  navigation("/system/health", session),
-		Breadcrumbs: []breadcrumb{{Label: "工作台", Path: "/"}, {Label: "系统管理", Path: "/system"}, {Label: "服务状态"}},
-		Account:     accountForSession(session),
-	})
-}
-
-func (r *Renderer) auditSettings(w http.ResponseWriter, _ *http.Request, session Session) {
-	r.render(w, pageData{
-		Title:       "操作审计",
-		Section:     "操作审计",
-		Description: "按操作人、动作、资源、结果、账号和时间追踪管理操作",
-		ActivePath:  "/system/audit",
-		TabPath:     "/system/audit",
-		Page:        "system-audit",
-		Navigation:  navigation("/system/audit", session),
-		Breadcrumbs: []breadcrumb{{Label: "工作台", Path: "/"}, {Label: "系统管理"}, {Label: "操作审计"}},
-		Account:     accountForSession(session),
+		Title:        page.Title,
+		Section:      page.Title,
+		Description:  page.Description,
+		ActivePath:   page.Path,
+		TabPath:      page.Path,
+		Page:         "system",
+		SettingsTab:  active,
+		SettingsTabs: tabs,
+		Permissions:  session.Permissions,
+		Navigation:   navigation(page.Path, session),
+		Breadcrumbs:  []breadcrumb{{Label: "工作台", Path: "/"}, {Label: "系统管理", Path: "/system"}, {Label: page.Title}},
+		Account:      accountForSession(session),
 	})
 }
 
@@ -290,8 +298,10 @@ var pages = []pageDefinition{
 	{Path: "/correlations", Group: "data", Title: "关联分析", Page: "correlations", Description: "发现跨账号重复链接、域名、发送者和文本线索"},
 	{Path: "/reports", Group: "data", Title: "数据报表", Page: "reports", Description: "查看账号活跃度和监控趋势"},
 	{Path: "/cases", Group: "cases", Title: "案件调查", Page: "cases", Description: "组织账号、证据、告警和人工判断"},
-	{Path: "/system", Group: "system", Title: "基础配置", Page: "system", Description: "配置运行环境、Telegram 凭据与服务参数"},
-	{Path: "/system/health", Group: "system", Title: "服务状态", Page: "system-health", Description: "查看 Go 服务与基础设施状态"},
+	{Path: "/system", Group: "system", Title: "运行配置", Page: "system", Description: "配置运行环境、Telegram 凭据与服务参数"},
+	{Path: "/system/display", Group: "system", Title: "页面与显示", Page: "system", Description: "管理当前浏览器的显示偏好"},
+	{Path: "/system/access", Group: "system", Title: "账号与权限", Page: "system", Description: "查看角色权限与本地用户"},
+	{Path: "/system/health", Group: "system", Title: "服务状态", Page: "system", Description: "查看 Go 服务与基础设施状态"},
 	{Path: "/system/audit", Group: "system", Title: "操作审计", Page: "system-audit", Description: "审查管理员和操作员的敏感操作"},
 }
 
@@ -343,7 +353,9 @@ func navigation(activePath string, session ...Session) []navGroup {
 		})
 	}
 	systemItems := []navItem{
-		{Label: "基础配置", Path: "/system"},
+		{Label: "运行配置", Path: "/system"},
+		{Label: "页面与显示", Path: "/system/display"},
+		{Label: "账号与权限", Path: "/system/access"},
 		{Label: "服务状态", Path: "/system/health"},
 	}
 	if hasPermission(current, "audit:read") {
