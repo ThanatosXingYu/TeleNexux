@@ -938,7 +938,12 @@ SELECT c.id, c.title, c.status, c.owner, c.summary, c.version,
 FROM cases c`
 
 const caseReferenceSelectQuery = `
-SELECT r.id, r.case_id, r.kind, r.evidence_event_id, r.batch_id,
+SELECT r.id, r.case_id, r.kind,
+	CASE WHEN r.kind = 'alert' AND r.evidence_event_id = '' THEN COALESCE((
+		SELECT e.event_id FROM evidence_events e WHERE e.batch_id = r.batch_id
+			AND e.account_id = r.account_id AND e.peer_type = r.peer_type
+			AND e.peer_id = r.peer_id AND e.message_id = r.message_id ORDER BY e.sequence DESC LIMIT 1
+	), '') ELSE r.evidence_event_id END, r.batch_id,
 	r.alert_id, r.account_id, r.peer_type, r.peer_id, r.message_id,
 	r.label, r.added_by, r.added_at, r.removed_by, r.removed_at,
 	CASE r.kind
@@ -1193,6 +1198,7 @@ func (s *Service) listCaseSourceChains(
 			reference.PeerType,
 			reference.PeerID,
 			reference.MessageID,
+			reference.BatchID,
 		)
 		if ok {
 			encoded := key.encode()
@@ -1285,6 +1291,7 @@ func (s *Service) listCaseSourceChains(
 				reference.PeerType,
 				reference.PeerID,
 				reference.MessageID,
+				reference.BatchID,
 			)
 			if keyOK {
 				if alert := messageAlerts[key.encode()]; alert.ID > 0 {
@@ -1296,6 +1303,7 @@ func (s *Service) listCaseSourceChains(
 		case CaseReferenceBatch:
 			chain.Batch = batchItems[reference.BatchID]
 		case CaseReferenceAlert:
+			chain.Evidence = evidenceItems[reference.EvidenceEventID]
 			chain.Batch = batchItems[reference.BatchID]
 			if alert := alerts[reference.AlertID]; alert.ID > 0 {
 				chain.AlertID = alert.ID
@@ -1680,32 +1688,12 @@ WHERE a.id IN (` + placeholders(len(ids)) + `)`
 	return items, nil
 }
 
-func (s *Service) latestCaseSourceAlertForMessage(
-	ctx context.Context,
-	accountID int64,
-	peerType string,
-	peerID int64,
-	messageID int,
-) (caseSourceAlert, error) {
-	if accountID <= 0 || peerType == "" || peerID <= 0 || messageID <= 0 {
-		return caseSourceAlert{}, nil
-	}
-	key, ok := newCaseSourceMessageKey(accountID, peerType, peerID, messageID)
-	if !ok {
-		return caseSourceAlert{}, nil
-	}
-	alerts, err := s.loadCaseSourceMessageAlerts(ctx, []caseSourceMessageKey{key})
-	if err != nil {
-		return caseSourceAlert{}, err
-	}
-	return alerts[key.encode()], nil
-}
-
 type caseSourceMessageKey struct {
 	AccountID int64
 	PeerType  string
 	PeerID    int64
 	MessageID int
+	BatchID   string
 }
 
 func newCaseSourceMessageKey(
@@ -1713,8 +1701,9 @@ func newCaseSourceMessageKey(
 	peerType string,
 	peerID int64,
 	messageID int,
+	batchID string,
 ) (caseSourceMessageKey, bool) {
-	if accountID <= 0 || strings.TrimSpace(peerType) == "" || peerID <= 0 || messageID <= 0 {
+	if accountID <= 0 || strings.TrimSpace(peerType) == "" || peerID <= 0 || messageID <= 0 || batchID == "" {
 		return caseSourceMessageKey{}, false
 	}
 	return caseSourceMessageKey{
@@ -1722,11 +1711,12 @@ func newCaseSourceMessageKey(
 		PeerType:  peerType,
 		PeerID:    peerID,
 		MessageID: messageID,
+		BatchID:   batchID,
 	}, true
 }
 
 func (key caseSourceMessageKey) encode() string {
-	return fmt.Sprintf("%d\x00%s\x00%d\x00%d", key.AccountID, key.PeerType, key.PeerID, key.MessageID)
+	return fmt.Sprintf("%d\x00%s\x00%d\x00%d\x00%s", key.AccountID, key.PeerType, key.PeerID, key.MessageID, key.BatchID)
 }
 
 func (s *Service) loadCaseSourceMessageAlerts(
@@ -1738,17 +1728,17 @@ func (s *Service) loadCaseSourceMessageAlerts(
 		return items, nil
 	}
 	conditions := make([]string, 0, len(keys))
-	args := make([]any, 0, len(keys)*4)
+	args := make([]any, 0, len(keys)*5)
 	for _, key := range keys {
-		conditions = append(conditions, "(a.account_id = ? AND a.peer_type = ? AND a.peer_id = ? AND a.message_id = ?)")
-		args = append(args, key.AccountID, key.PeerType, key.PeerID, key.MessageID)
+		conditions = append(conditions, "(a.account_id = ? AND a.peer_type = ? AND a.peer_id = ? AND a.message_id = ? AND a.batch_id = ?)")
+		args = append(args, key.AccountID, key.PeerType, key.PeerID, key.MessageID, key.BatchID)
 	}
 	query := `
 SELECT a.id, a.rule_id, COALESCE(rv.name, COALESCE(r.name, '')), a.rule_version,
 	COALESCE(d.id, 0), COALESCE(d.state, ''), COALESCE(d.attempt_count, 0),
 	COALESCE(d.last_attempt_at, ''), COALESCE(d.delivered_at, ''),
 	COALESCE(d.next_attempt_at, ''), COALESCE(d.error_text, ''),
-	a.account_id, a.peer_type, a.peer_id, a.message_id
+	a.account_id, a.peer_type, a.peer_id, a.message_id, a.batch_id
 FROM monitor_alerts a
 LEFT JOIN monitor_rules r ON r.id = a.rule_id
 LEFT JOIN monitor_rule_versions rv
@@ -1766,7 +1756,7 @@ ORDER BY a.created_at ASC, a.id ASC`
 			alert                               caseSourceAlert
 			lastAttempt, delivered, nextAttempt string
 			accountID, peerID                   int64
-			peerType                            string
+			peerType, batchID                   string
 			messageID                           int
 		)
 		if err := rows.Scan(
@@ -1785,6 +1775,7 @@ ORDER BY a.created_at ASC, a.id ASC`
 			&peerType,
 			&peerID,
 			&messageID,
+			&batchID,
 		); err != nil {
 			return nil, fmt.Errorf("scan evidence source alert: %w", err)
 		}
@@ -1808,7 +1799,7 @@ ORDER BY a.created_at ASC, a.id ASC`
 				return nil, fmt.Errorf("parse evidence source next delivery: %w", err)
 			}
 		}
-		key, ok := newCaseSourceMessageKey(accountID, peerType, peerID, messageID)
+		key, ok := newCaseSourceMessageKey(accountID, peerType, peerID, messageID, batchID)
 		if ok {
 			items[key.encode()] = alert
 		}
@@ -1881,8 +1872,12 @@ FROM ingestion_batches WHERE batch_id = ?`, input.BatchID,
 		}
 	case CaseReferenceAlert:
 		err := tx.QueryRowContext(ctx, `
-SELECT id, batch_id, account_id, peer_type, peer_id, message_id
-FROM monitor_alerts WHERE id = ?`, input.AlertID,
+SELECT a.id, a.batch_id, a.account_id, a.peer_type, a.peer_id, a.message_id, COALESCE((
+	SELECT e.event_id FROM evidence_events e WHERE e.batch_id = a.batch_id
+		AND e.account_id = a.account_id AND e.peer_type = a.peer_type
+		AND e.peer_id = a.peer_id AND e.message_id = a.message_id ORDER BY e.sequence DESC LIMIT 1
+), '')
+FROM monitor_alerts a WHERE a.id = ?`, input.AlertID,
 		).Scan(
 			&item.AlertID,
 			&item.BatchID,
@@ -1890,6 +1885,7 @@ FROM monitor_alerts WHERE id = ?`, input.AlertID,
 			&item.PeerType,
 			&item.PeerID,
 			&item.MessageID,
+			&item.EvidenceEventID,
 		)
 		if errors.Is(err, sql.ErrNoRows) {
 			return CaseReference{}, fmt.Errorf("%w: monitor alert does not exist", ErrCaseInvalid)

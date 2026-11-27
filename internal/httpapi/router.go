@@ -224,6 +224,8 @@ type OperationsService interface {
 	GetCase(ctx context.Context, id int64) (operations.CaseDetail, error)
 	UpdateCase(ctx context.Context, id int64, input operations.CaseUpdateInput) (operations.Case, error)
 	AddCaseEvent(ctx context.Context, id int64, input operations.CaseEventInput) (operations.Case, error)
+	AddCaseSnapshot(ctx context.Context, id int64, input operations.CaseSnapshotInput, actor string) (int64, error)
+	InspectCaseSource(ctx context.Context, input operations.CaseReferenceInput) (operations.CaseSourceChain, error)
 	AddCaseReference(
 		ctx context.Context,
 		id int64,
@@ -439,6 +441,8 @@ func (a *API) Handler() http.Handler {
 		a.requireAPIPermission(auth.PermissionCaseRead, a.listCases))
 	mux.HandleFunc("GET /api/v1/cases/sources",
 		a.requireAPIPermission(auth.PermissionCaseRead, a.listCaseSourceOptions))
+	mux.HandleFunc("GET /api/v1/cases/source-chain",
+		a.requireAPIPermission(auth.PermissionCaseRead, a.inspectCaseSource))
 	mux.HandleFunc("POST /api/v1/cases",
 		a.requireAPIPermission(auth.PermissionCaseWrite, a.createCase))
 	mux.HandleFunc("GET /api/v1/cases/{id}",
@@ -447,6 +451,8 @@ func (a *API) Handler() http.Handler {
 		a.requireAPIPermission(auth.PermissionCaseWrite, a.updateCase))
 	mux.HandleFunc("POST /api/v1/cases/{id}/events",
 		a.requireAPIPermission(auth.PermissionCaseWrite, a.addCaseEvent))
+	mux.HandleFunc("POST /api/v1/cases/{id}/snapshots",
+		a.requireAPIPermission(auth.PermissionCaseWrite, a.addCaseSnapshot))
 	mux.HandleFunc("POST /api/v1/cases/{id}/references",
 		a.requireAPIPermission(auth.PermissionCaseWrite, a.addCaseReference))
 	mux.HandleFunc("DELETE /api/v1/cases/{id}/references/{referenceID}",

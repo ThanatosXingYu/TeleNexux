@@ -1,0 +1,16 @@
+{{define "case-capture-dialog"}}
+{{if .Can "case:write"}}
+<dialog class="account-dialog business-dialog" data-case-capture-dialog aria-labelledby="case-capture-title">
+  <form class="dialog-card" data-case-capture-form>
+    <header class="dialog-header"><h2 id="case-capture-title">归入案件</h2></header>
+    <p data-capture-scope></p>
+    <label class="field"><span>案件</span><select name="case_id" required></select></label>
+    <p class="form-notice" data-capture-notice role="status" hidden></p>
+    <div class="dialog-actions">
+      <button class="button button-secondary" type="button" data-capture-cancel>关闭</button>
+      <button class="button button-primary" type="submit" disabled>生成并保存快照</button>
+    </div>
+  </form>
+</dialog>
+{{end}}
+{{end}}

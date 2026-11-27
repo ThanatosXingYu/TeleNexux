@@ -103,6 +103,7 @@
           <div><dt>证据引用</dt><dd data-case-reference-count>0</dd></div>
           <div><dt>时间线事件</dt><dd data-case-event-count>0</dd></div>
         </dl>
+        <div class="case-reference-list" data-case-report-snapshots></div>
       </section>
 
       <section id="case-panel-references" class="case-panel" role="tabpanel"
@@ -144,11 +145,12 @@
         <div class="case-section-heading">
           <div>
             <h3>相关线索</h3>
-            <p>仅汇总与案件引用账号有交集的跨账号线索，全部来源保持可追溯。</p>
+            <p>这里保留已归入案件的快照，并列出与案件账号有关的当前线索。</p>
           </div>
           <button class="button button-secondary button-compact" type="button"
             data-case-clues-refresh>刷新线索</button>
         </div>
+        <div class="case-reference-list" data-case-clue-snapshots></div>
         <p class="form-notice form-notice-error" data-case-clues-error hidden></p>
         <p class="case-clue-note" data-case-clue-note>
           关联结果仅用于发现线索，不代表账号属于同一自然人或组织；需结合原始消息人工核验。
