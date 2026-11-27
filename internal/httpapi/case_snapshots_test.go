@@ -44,7 +44,7 @@ func TestCaseSnapshotReadAndWriteRoutes(t *testing.T) {
 	if err != nil || len(events) != 1 {
 		t.Fatalf("source fixture: %v", err)
 	}
-	manager, adminToken, csrf := testAuthentication()
+	manager, adminToken, csrf := isolatedTestAuthentication(t)
 	if _, err := manager.CreateUser("capture-reader", "read-only-test", auth.RoleViewer); err != nil {
 		t.Fatal(err)
 	}

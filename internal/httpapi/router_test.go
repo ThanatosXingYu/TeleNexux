@@ -63,6 +63,20 @@ type authenticatedTestHandler struct {
 	csrf  string
 }
 
+// Tests that change users must not mutate the shared request fixture.
+func isolatedTestAuthentication(t *testing.T) (*auth.Manager, string, string) {
+	t.Helper()
+	manager, err := auth.NewTestManager("admin", "isolated-test-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, session, err := manager.CreateSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return manager, token, session.CSRF
+}
+
 type fakeMonitorRunner struct {
 	status monitorscheduler.Status
 }
@@ -3331,7 +3345,7 @@ func TestInvestigationCaseAPIUsesAuditedActorAndScopedPermissions(t *testing.T) 
 			t.Errorf("operations.Close() error = %v", err)
 		}
 	})
-	manager, adminToken, adminCSRF := testAuthentication()
+	manager, adminToken, adminCSRF := isolatedTestAuthentication(t)
 	if _, err := manager.CreateUser("case-viewer", "tiny7", auth.RoleViewer); err != nil {
 		t.Fatalf("CreateUser(viewer) error = %v", err)
 	}
@@ -4016,7 +4030,7 @@ func TestAPIPermissionEnforcesRoleScope(t *testing.T) {
 }
 
 func TestUserManagementRequiresAdministrator(t *testing.T) {
-	manager, adminToken, adminCSRF := testAuthentication()
+	manager, adminToken, adminCSRF := isolatedTestAuthentication(t)
 	if _, err := manager.CreateUser("user-reader", "strong-password-456", auth.RoleViewer); err != nil {
 		t.Fatalf("CreateUser(viewer) error = %v", err)
 	}
@@ -4070,7 +4084,7 @@ func TestUserManagementRequiresAdministrator(t *testing.T) {
 }
 
 func TestChangedUserRoleRevokesExistingSession(t *testing.T) {
-	manager, adminToken, adminCSRF := testAuthentication()
+	manager, adminToken, adminCSRF := isolatedTestAuthentication(t)
 	if _, err := manager.CreateUser("role-reader", "strong-password-456", auth.RoleViewer); err != nil {
 		t.Fatalf("CreateUser() error = %v", err)
 	}
@@ -4309,7 +4323,7 @@ func TestMonitorBatchDetailRequiresReadAndReturnsTimeline(t *testing.T) {
 		t.Fatalf("missing batch status = %d; body: %s", missing.Code, missing.Body.String())
 	}
 
-	manager, _, _ := testAuthentication()
+	manager, _, _ := isolatedTestAuthentication(t)
 	if _, err := manager.CreateUser("viewer", "strong-password-456", auth.RoleViewer); err != nil {
 		t.Fatalf("CreateUser() error = %v", err)
 	}
@@ -4464,7 +4478,7 @@ func TestSearchIndexHealthAndRebuildAPI(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed message: %v", err)
 	}
-	manager, adminToken, adminCSRF := testAuthentication()
+	manager, adminToken, adminCSRF := isolatedTestAuthentication(t)
 	if _, err := manager.CreateUser("search-reader", "strong-password-456", auth.RoleViewer); err != nil {
 		t.Fatalf("create viewer user: %v", err)
 	}
@@ -4614,7 +4628,7 @@ func TestCorrelationAnalysisAPIReturnsTraceableGroups(t *testing.T) {
 			t.Fatalf("seed account %d: %v", accountID, err)
 		}
 	}
-	manager, _, _ := testAuthentication()
+	manager, _, _ := isolatedTestAuthentication(t)
 	if _, err := manager.CreateUser("correlation-reader", "strong-password-456", auth.RoleViewer); err != nil {
 		t.Fatalf("create viewer user: %v", err)
 	}
@@ -4747,7 +4761,7 @@ func TestCorrelationDispositionAPIPersistsVersionedReview(t *testing.T) {
 			t.Fatalf("seed account %d: %v", accountID, err)
 		}
 	}
-	manager, _, _ := testAuthentication()
+	manager, _, _ := isolatedTestAuthentication(t)
 	if _, err := manager.CreateUser("correlation-operator", "operator-password", auth.RoleOperator); err != nil {
 		t.Fatalf("create operator user: %v", err)
 	}
