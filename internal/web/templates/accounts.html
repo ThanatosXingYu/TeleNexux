@@ -1,29 +1,30 @@
 {{define "accounts.html"}}
+{{$write := .Can "account:write"}}{{$login := .Can "telegram:auth"}}{{$groups := .Can "group:write"}}
 <section class="account-toolbar" aria-label="账号操作">
   <div class="account-toolbar-summary">
     <span><strong data-account-count>—</strong> 个账号</span>
     <span><strong data-account-collectable-count>—</strong> 个可采集</span>
     <span><strong data-account-degraded-count>—</strong> 个降级</span>
     <span><strong data-account-uncollectable-count>—</strong> 个不可采集</span>
-    <span class="account-toolbar-config" data-telegram-config>正在检查 MTProto 配置</span>
+    {{if $login}}<span class="account-toolbar-config" data-telegram-config>正在检查 MTProto 配置</span>{{end}}
   </div>
   <div class="heading-actions">
-    <button class="button button-secondary" type="button" data-accounts-refresh>
+    {{if $write}}<button class="button button-secondary" type="button" data-accounts-refresh>
       <span class="icon icon-refresh-cw" aria-hidden="true"></span>
       <span data-accounts-refresh-label>刷新状态</span>
-    </button>
+    </button>{{end}}
     <button class="button button-secondary" type="button" data-account-show-deleted aria-pressed="false">
       <span class="icon icon-trash" aria-hidden="true"></span>
       待删除 <span data-account-deleted-count>0</span>
     </button>
-    <button class="button button-secondary" type="button" data-open-relogin>
+    {{if $login}}<button class="button button-secondary" type="button" data-open-relogin>
       <span class="icon icon-key-round" aria-hidden="true"></span>
       重新登录账号
     </button>
     <button class="button button-primary" type="button" data-open-login>
       <span class="icon icon-user-round-plus" aria-hidden="true"></span>
       添加账号
-    </button>
+    </button>{{end}}
   </div>
 </section>
 
@@ -86,7 +87,7 @@
 <section class="account-batch-bar" data-account-batch-bar aria-label="批量账号操作" hidden>
   <span class="account-batch-summary">已选择 <strong data-account-selected-count>0</strong> 个账号</span>
   <div class="account-batch-actions">
-    <label class="inline-filter">
+    {{if $groups}}<label class="inline-filter">
       <span>加入分组</span>
       <select data-account-batch-group>
         <option value="">选择分组</option>
@@ -94,7 +95,7 @@
     </label>
     <button class="button button-secondary button-compact" type="button" data-account-batch-assign disabled>
       添加到分组
-    </button>
+    </button>{{end}}
     <button class="button button-secondary button-compact" type="button" data-account-batch-refresh>
       <span class="icon icon-refresh-cw" aria-hidden="true"></span>
       批量刷新
@@ -113,8 +114,8 @@
   <div class="empty-state accounts-empty" data-accounts-empty hidden>
     <span class="empty-icon"><span class="icon icon-user-round" aria-hidden="true"></span></span>
     <h2>还没有 Telegram 账号</h2>
-    <p>点击“添加账号”，使用 Telegram 扫码或手机号完成授权。</p>
-    <button class="button button-primary" type="button" data-open-login>登录第一个账号</button>
+    {{if $login}}<p>点击“添加账号”，使用 Telegram 扫码或手机号完成授权。</p>
+    <button class="button button-primary" type="button" data-open-login>登录第一个账号</button>{{end}}
   </div>
   <div class="empty-state accounts-empty" data-accounts-filter-empty hidden>
     <span class="empty-icon"><span class="icon icon-search" aria-hidden="true"></span></span>
@@ -135,7 +136,7 @@
           <th>操作</th>
         </tr>
       </thead>
-      <tbody data-accounts-body></tbody>
+      <tbody data-accounts-body data-can-manage="{{$write}}" data-can-login="{{$login}}"></tbody>
     </table>
   </div>
   <div class="accounts-mobile-list" data-accounts-mobile hidden></div>

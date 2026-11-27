@@ -588,6 +588,8 @@
   }
 
   const accountBody = document.querySelector("[data-accounts-body]");
+  const canManageAccounts = accountBody?.dataset.canManage === "true";
+  const canLoginAccounts = accountBody?.dataset.canLogin === "true";
   const accountsTable = document.querySelector("[data-accounts-table]");
   const accountsMobile = document.querySelector("[data-accounts-mobile]");
   const accountsEmpty = document.querySelector("[data-accounts-empty]");
@@ -646,7 +648,9 @@
   let managedAccount = null;
   let accountToastTimer = 0;
   let allAccounts = [];
-  let allAccountHealth = [];
+  let allAccountHealth = null;
+  let healthRequestID = 0;
+  const verifyingAccountIDs = new Set();
   let accountGroups = [];
   let accountRefreshWarnings = [];
   let showDeletedAccounts = false;
@@ -986,7 +990,7 @@
     label.className = className;
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
-    checkbox.disabled = isDeletedAccount(account);
+    checkbox.disabled = !canManageAccounts || isDeletedAccount(account);
     checkbox.checked = selectedAccountIDs.has(Number(account.id));
     checkbox.setAttribute(
       "aria-label",
@@ -998,6 +1002,10 @@
         selectedAccountIDs.add(accountID);
       } else {
         selectedAccountIDs.delete(accountID);
+      }
+      for (const group of [accountBody, accountsMobile]) {
+        const other = group?.querySelector(`[data-account-id="${accountID}"] input[type="checkbox"]`);
+        if (other) other.checked = checkbox.checked;
       }
       updateSelectionControls();
     });
@@ -1016,14 +1024,20 @@
     if (accountSelectAll) {
       accountSelectAll.checked = selectable.length > 0 && selectedVisible === selectable.length;
       accountSelectAll.indeterminate = selectedVisible > 0 && selectedVisible < selectable.length;
-      accountSelectAll.disabled = selectable.length === 0;
+      accountSelectAll.disabled = !canManageAccounts || selectable.length === 0;
     }
     if (accountBatchAssign) {
       accountBatchAssign.disabled = !accountBatchGroup?.value || selectedVisible === 0;
     }
   };
 
-  const createStatus = (account) => {
+  const updateCollectionLabel = (badge, health) => {
+    badge.textContent = accountHealthLabels[health?.conclusion] || "采集状态待确认";
+    badge.className = `badge ${({collectable: "badge-green", degraded: "badge-orange", uncollectable: "badge-red"})[health?.conclusion] || "badge-neutral"}`;
+    badge.title = health?.reason || "";
+  };
+
+  const createStatus = (account, includeDates = true) => {
     const state = accountStatus(account);
     const wrapper = document.createElement("span");
     wrapper.className = "account-status-copy";
@@ -1031,13 +1045,17 @@
     badge.className = `account-status account-status-${state.key}`;
     badge.textContent = state.label;
     wrapper.append(badge);
-    wrapper.append(element(
-      "small",
-      "account-status-verified",
-      account.last_verified_at
-        ? `最近校验 ${formatAccountDate(account.last_verified_at)}`
-        : "最近校验 尚未完成",
-    ));
+    if (!isDeletedAccount(account)) {
+      const conclusion = document.createElement("span");
+      conclusion.dataset.accountConclusion = String(account.id);
+      updateCollectionLabel(conclusion, allAccountHealth?.get(Number(account.id)));
+      wrapper.prepend(conclusion);
+    }
+    if (includeDates) {
+      wrapper.append(element("small", "account-status-verified", account.last_verified_at
+        ? `最近校验 ${formatAccountDate(account.last_verified_at)}` : "最近校验 尚未完成"));
+      wrapper.append(element("small", "account-status-verified", `最近更新 ${formatAccountDate(account.updated_at)}`));
+    }
     if (state.reason) {
       const reason = document.createElement("small");
       reason.textContent = state.reason;
@@ -1227,13 +1245,18 @@
     if (!accountHealthCard) {
       return;
     }
+    const requestID = ++healthRequestID;
     try {
       const payload = await requestJSON("/api/v1/accounts/health");
-      allAccountHealth = Array.isArray(payload?.items) ? payload.items : [];
-      renderAccountHealth(allAccountHealth);
+      if (requestID !== healthRequestID) return;
+      if (!Array.isArray(payload?.items)) throw new Error("健康记录格式无效");
+      allAccountHealth = new Map(payload.items.map((item) => [Number(item.account_id), item]));
+      renderAccountHealth(payload.items);
     } catch (error) {
-      allAccountHealth = [];
-      setHealthCounts([]);
+      if (requestID !== healthRequestID) return;
+      allAccountHealth = null;
+      [...accountCollectableCounts, ...accountDegradedCounts, ...accountUncollectableCounts]
+        .forEach((node) => { node.textContent = "—"; });
       accountHealthCard.removeAttribute("hidden");
       if (accountHealthState) {
         accountHealthState.textContent = "读取失败";
@@ -1245,6 +1268,9 @@
       accountHealthList?.replaceChildren();
       showNotice(accountHealthError, `账号健康状态暂时不可用：${error.message}`, true);
     }
+    document.querySelectorAll("[data-account-conclusion]").forEach((badge) => {
+      updateCollectionLabel(badge, allAccountHealth?.get(Number(badge.dataset.accountConclusion)));
+    });
   };
 
   const tableCell = (content) => {
@@ -1388,11 +1414,6 @@
   const createAccountContact = (account) => {
     const contact = element("span", "account-contact");
     contact.append(copyValue(formatPhone(account.phone_number), "手机号", "phone"));
-    if (account.username) {
-      contact.append(copyValue(`@${account.username}`, "用户名", "username"));
-    } else {
-      contact.append(element("small", "account-contact-empty", "未设置用户名"));
-    }
     return contact;
   };
 
@@ -1403,7 +1424,7 @@
     actionGroup.dataset.accountID = String(account.id);
     const status = accountStatus(account);
     if (isDeletedAccount(account)) {
-      if (account.purge_state === "scheduled") {
+      if (account.purge_state === "scheduled" && canManageAccounts) {
         const restore = document.createElement("button");
         restore.className = "button button-primary button-compact";
         restore.type = "button";
@@ -1411,7 +1432,7 @@
         restore.addEventListener("click", () => restoreAccount(account, restore));
         actionGroup.append(restore);
       } else {
-        actionGroup.append(element("span", "button button-secondary button-compact", "后台清理中"));
+        actionGroup.append(element("span", "muted", status.label));
       }
       return actionGroup;
     }
@@ -1423,6 +1444,22 @@
     webAction.target = "_blank";
     webAction.rel = "noopener";
     webAction.textContent = status.key === "online" ? "打开 Web" : "查看 Web";
+    actionGroup.append(webAction);
+    if (!canManageAccounts && !canLoginAccounts) {
+      const profile = element("a", "text-button", "资料");
+      profile.href = `/accounts/${encodeURIComponent(account.id)}`;
+      actionGroup.append(profile);
+      return actionGroup;
+    }
+    const needsLogin = account.status === "error" && canLoginAccounts;
+    if (needsLogin || canManageAccounts) {
+      const action = element("button", "text-button account-state-action", needsLogin ? "重新登录" : "校验状态");
+      action.type = "button";
+      action.disabled = !needsLogin && verifyingAccountIDs.has(account.id);
+      action.dataset.accountStateAction = String(account.id);
+      action.addEventListener("click", () => needsLogin ? openLoginDialog(account) : refreshSingleAccount(account));
+      actionGroup.append(action);
+    }
     const more = document.createElement("div");
     more.className = "account-action-more";
     const menuID = `account-actions-${account.id}-${++accountActionMenuSequence}`;
@@ -1458,25 +1495,28 @@
       });
       menu.append(button);
     };
-    if (status.key === "error") {
-      appendMenuAction("重新登录", "", () => openLoginDialog(account), "key-round");
-    } else {
+    if (needsLogin && canManageAccounts) {
       appendMenuAction(
         "校验状态",
         "",
         () => refreshSingleAccount(account),
         "refresh-cw",
       );
+    }
+    if (!needsLogin && canLoginAccounts) {
       appendMenuAction("重新登录", "", () => openLoginDialog(account), "key-round");
     }
-    appendMenuAction("账号资料", "", () => openProfileDialog(account), "user-round");
-    appendMenuAction(
-      account.proxy?.enabled ? "代理设置" : "配置代理",
-      "",
-      () => openProxyDialog(account),
-      "shield-check",
-    );
-    appendMenuAction("删除账号", "is-danger", () => openDeleteDialog(account), "trash");
+    if (canManageAccounts) {
+      appendMenuAction("账号资料", "", () => openProfileDialog(account), "user-round");
+      appendMenuAction(
+        account.proxy?.enabled ? "代理设置" : "配置代理",
+        "",
+        () => openProxyDialog(account),
+        "shield-check",
+      );
+      appendMenuAction("删除账号", "is-danger", () => openDeleteDialog(account), "trash");
+    }
+    if (!menu.childElementCount) return actionGroup;
 
     trigger.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -1544,9 +1584,7 @@
     });
 
     more.append(trigger, menu);
-    // Keep the row to two actions; validation and account management live in
-    // the menu so the operation column stays readable at every table width.
-    actionGroup.append(webAction, more);
+    actionGroup.append(more);
     return actionGroup;
   };
 
@@ -1567,7 +1605,7 @@
 
     const header = document.createElement("div");
     header.className = "account-mobile-card-header";
-    const status = createStatus(account);
+    const status = createStatus(account, false);
     header.append(
       createAccountSelection(account, "account-mobile-select"),
       createAccountIdentity(account),
@@ -1724,9 +1762,6 @@
     accountCounts.forEach((element) => {
       element.textContent = String(activeAccounts.length);
     });
-    renderAccountHealth(allAccountHealth.filter((health) => (
-      activeAccounts.some((account) => Number(account.id) === Number(health.account_id))
-    )));
 
     const hasItems = items.length > 0;
     accountsTable?.toggleAttribute("hidden", !hasItems);
@@ -2086,9 +2121,16 @@
   };
 
   const refreshSingleAccount = async (account) => {
-    if (!account?.id) {
+    if (!canManageAccounts || !account?.id || verifyingAccountIDs.has(account.id)) {
       return;
     }
+    verifyingAccountIDs.add(account.id);
+    const selector = `[data-account-state-action="${Number(account.id)}"]`;
+    const restoreFocus = document.activeElement?.matches(selector);
+    document.querySelectorAll(selector).forEach((button) => {
+      button.disabled = true;
+      button.setAttribute("aria-busy", "true");
+    });
     const message = `正在校验 ${formatPhone(account.phone_number)}...`;
     setAccountRowFeedback(account.id, message, "busy");
     showNotice(accountsError, "");
@@ -2150,6 +2192,16 @@
       }
       setAccountRowFeedback(account.id, `校验失败：${error.message}`, "error");
       showNotice(accountsError, error.message, true);
+    } finally {
+      verifyingAccountIDs.delete(account.id);
+      document.querySelectorAll(selector).forEach((button) => {
+        button.disabled = false;
+        button.removeAttribute("aria-busy");
+        if (restoreFocus && document.activeElement === document.body && button.getClientRects().length) {
+          button.focus({preventScroll: true});
+        }
+      });
+      void loadAccountHealth();
     }
   };
 
@@ -2211,12 +2263,12 @@
         selectedAccountIDs.delete(accountID);
       }
     });
-    accountBody?.querySelectorAll(
-      ".account-row-select input, .account-mobile-select input",
-    )
-      .forEach((checkbox) => {
+    for (const group of [accountBody, accountsMobile]) {
+      group?.querySelectorAll(".account-row-select input, .account-mobile-select input").forEach((checkbox) => {
+        if (checkbox.disabled) return;
         checkbox.checked = accountSelectAll.checked;
       });
+    }
     updateSelectionControls();
   });
   accountBatchGroup?.addEventListener("change", updateSelectionControls);
@@ -2261,7 +2313,6 @@
     showNotice(accountsError, `正在验证 ${targets.length} 个账号的 Telegram 授权...`);
     try {
       if (await loadAccounts(true, targets.map((account) => Number(account.id)))) {
-        void loadAccountHealth();
         markAutomaticVerification();
         const active = allAccounts.filter((account) => !isDeletedAccount(account));
         const offline = active.filter((account) => accountStatus(account).key === "error").length;
@@ -2350,7 +2401,7 @@
   };
 
   const verifyAccountStatuses = async (automatic = false) => {
-    if (accountVerificationInFlight) {
+    if (!canManageAccounts || accountVerificationInFlight) {
       return;
     }
     accountVerificationInFlight = true;
@@ -2368,7 +2419,6 @@
         showNotice(accountsError, "正在验证 Telegram 授权状态...");
       }
       if (await loadAccounts(true)) {
-        void loadAccountHealth();
         markAutomaticVerification();
         const active = allAccounts.filter((account) => !isDeletedAccount(account));
         const offline = active.filter((account) => accountStatus(account).key === "error").length;
@@ -2431,7 +2481,7 @@
         const requestedAccount = allAccounts.find(
           (account) => Number(account.id) === requestedID,
         );
-        if (requestedAccount) {
+        if (requestedAccount && canLoginAccounts) {
           openLoginDialog(requestedAccount);
           window.history.replaceState({}, "", "/accounts");
           return;
@@ -2441,8 +2491,7 @@
         verifyAccountStatuses(true);
       }
     });
-    loadTelegramConfig();
-    void loadAccountHealth();
+    if (canLoginAccounts) loadTelegramConfig();
     window.setInterval(maybeVerifyExpiredAccounts, automaticVerificationInterval);
     document.addEventListener("visibilitychange", maybeVerifyExpiredAccounts);
   }

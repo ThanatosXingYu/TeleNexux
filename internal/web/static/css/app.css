@@ -3982,32 +3982,28 @@ a {
 }
 
 .account-select-column {
-  width: 4%;
+  width: 36px;
   padding-right: 4px !important;
 }
 
 .accounts-table th:nth-child(2) {
-  width: 27%;
+  width: auto;
 }
 
 .accounts-table th:nth-child(3) {
-  width: 21%;
+  width: 160px;
 }
 
 .accounts-table th:nth-child(4) {
-  width: 13%;
+  width: 21%;
 }
 
 .accounts-table th:nth-child(5) {
-  width: 7%;
-}
-
-.accounts-table th:nth-child(6) {
   width: 12%;
 }
 
-.accounts-table th:nth-child(7) {
-  width: 20%;
+.accounts-table th:nth-child(6) {
+  width: 202px;
 }
 
 @media (min-width: 768px) and (max-width: 1100px) {
@@ -4066,32 +4062,16 @@ a {
     width: 38px;
   }
 
-  .accounts-table th:nth-child(2) {
-    width: 27%;
-  }
-
   .accounts-table th:nth-child(3) {
-    width: 21%;
+    width: 144px;
   }
 
   .accounts-table th:nth-child(4) {
-    width: 14%;
-  }
-
-  .accounts-table th:nth-child(5) {
-    width: 0;
+    width: 28%;
   }
 
   .accounts-table th:nth-child(6) {
-    width: 11%;
-  }
-
-  .accounts-table th:nth-child(7) {
-    width: 114px;
-  }
-
-  .accounts-table td:nth-child(7) {
-    width: 114px;
+    width: 88px;
   }
 
   .accounts-table th:nth-child(5),
@@ -4155,28 +4135,6 @@ a {
   .account-filters > .button {
     width: auto;
     padding-inline: 8px;
-  }
-}
-
-@media (min-width: 920px) and (max-width: 1100px) {
-  .accounts-table th:nth-child(2) {
-    width: 29%;
-  }
-
-  .accounts-table th:nth-child(3) {
-    width: 23%;
-  }
-
-  .accounts-table th:nth-child(4) {
-    width: 15%;
-  }
-
-  .accounts-table th:nth-child(7) {
-    width: 128px;
-  }
-
-  .accounts-table td:nth-child(7) {
-    width: 128px;
   }
 }
 
@@ -4390,12 +4348,6 @@ a {
   gap: 3px;
 }
 
-.account-contact-empty {
-  color: var(--text-secondary);
-  font-size: 11px;
-  white-space: nowrap;
-}
-
 .copy-value {
   display: inline-flex;
   align-items: center;
@@ -4433,16 +4385,24 @@ a {
 }
 
 .accounts-table .account-actions {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+}
+
+.account-state-action {
+  min-height: 28px;
+  white-space: nowrap;
+  font-size: 12px;
 }
 
 .accounts-table .account-actions .button {
   white-space: nowrap;
 }
 
-.accounts-table .copy-value.is-phone,
-.accounts-table .copy-value.is-username {
-  white-space: nowrap;
+.copy-value.is-phone > span:first-child {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .account-row-feedback {
@@ -4499,7 +4459,8 @@ a {
   gap: 5px;
 }
 
-.account-status-copy .account-status {
+.account-status-copy .account-status,
+.account-status-copy .badge {
   align-self: flex-start;
 }
 
@@ -4518,12 +4479,11 @@ a {
 
 .account-status-copy .account-status-verified {
   display: block;
-  overflow: hidden;
+  overflow: visible;
   color: var(--text-secondary);
   font-size: 10px;
   line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .account-status::before {
@@ -6098,9 +6058,9 @@ a {
   .account-mobile-details .copy-value > span:first-child {
     display: block;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .account-mobile-card,

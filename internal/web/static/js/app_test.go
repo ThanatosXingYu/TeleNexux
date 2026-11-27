@@ -2,6 +2,7 @@ package static
 
 import (
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -105,7 +106,6 @@ func TestScriptUsesOnlyReferencedControls(t *testing.T) {
 		`createAccountActionStack(account)`,
 		`createAccountContact(account)`,
 		`account-identity-username`,
-		`account-contact-empty`,
 		`account-status-verified`,
 		`data-account-feedback`,
 		`accountRowFeedback(account.id)`,
@@ -123,7 +123,6 @@ func TestScriptUsesOnlyReferencedControls(t *testing.T) {
 		`appendMenuAction("账号资料"`,
 		`appendMenuAction("重新登录"`,
 		`appendMenuAction("删除账号"`,
-		`actionGroup.append(webAction, more)`,
 		`hour: "2-digit",`,
 		`minute: "2-digit",`,
 		`event.key === "Tab" && openAccountActionMenu`,
@@ -252,7 +251,6 @@ func TestAccountActionMenuStylesStayCompact(t *testing.T) {
 	accountActionsStyles := styles[accountActionsStart : accountActionsStart+accountActionsEnd]
 	for _, expected := range []string{
 		".accounts-table th:nth-child(6) {",
-		"width: 12%;",
 		".account-actions {",
 		".account-action-more {",
 		".account-action-menu {",
@@ -278,7 +276,6 @@ func TestAccountActionMenuStylesStayCompact(t *testing.T) {
 	for _, expected := range []string{
 		"@media (min-width: 768px) and (max-width: 1100px)",
 		".accounts-table th:nth-child(6) {",
-		"width: 11%;",
 		".accounts-table th:nth-child(5),",
 		"display: none;",
 		"grid-template-columns: minmax(0, 1fr);",
@@ -400,12 +397,31 @@ func TestAccountActionsKeepWebPrimaryAndMenuSecondary(t *testing.T) {
 			t.Errorf("createAccountActions does not place %q in the more menu", label)
 		}
 	}
-	directAppends := regexp.MustCompile(`actionGroup\.append\([^;\n]+\);`).FindAllString(normalActions, -1)
-	if len(directAppends) != 1 {
-		t.Fatalf("normal account direct action appends = %q, want only the Web action and More trigger", directAppends)
-	}
-	if directAppends[0] != "actionGroup.append(webAction, more);" {
-		t.Errorf("normal account direct actions = %q, want only webAction and more", directAppends[0])
+	testScript := `
+const assert = require("node:assert/strict");
+const document = {createElement(tag) {return {
+  tag, dataset: {}, children: [], textContent: "", setAttribute() {}, addEventListener() {},
+  append(...items) { this.children.push(...items) },
+  get childElementCount() { return this.children.length },
+}}};
+const element = (tag, cls, label) => Object.assign(document.createElement(tag), {className:cls, textContent:label});
+const accountStatus = a => ({key:a.status});
+const isDeletedAccount = () => false;
+let accountActionMenuSequence = 0, canLoginAccounts = true, canManageAccounts = true;
+const verifyingAccountIDs = new Set();
+` + actions + `
+function buttons(status) {
+  const row = createAccountActions({id:12, status});
+  return row.children.map(b => b.textContent || b.children[0]?.children[0]?.textContent);
+}
+assert.deepEqual(buttons("online"), ["打开 Web", "校验状态", "更多"]);
+assert.deepEqual(buttons("error"), ["查看 Web", "重新登录", "更多"]);
+canLoginAccounts = false;
+canManageAccounts = false;
+assert.deepEqual(buttons("online"), ["打开 Web", "资料"]);
+`
+	if out, err := exec.Command("node", "-e", testScript).CombinedOutput(); err != nil {
+		t.Fatalf("account action choices: %v\n%s", err, out)
 	}
 }
 
